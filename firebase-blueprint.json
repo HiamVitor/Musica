@@ -1,0 +1,166 @@
+{
+  "entities": {
+    "Playlist": {
+      "title": "Playlist",
+      "description": "User-owned playlist synced in the cloud with bounded track list.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "trackCount": {
+          "type": "integer"
+        },
+        "tracks": {
+          "type": "array",
+          "description": "Bounded list of up to 100 tracks."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "description", "trackCount", "tracks", "createdAt", "updatedAt"]
+    },
+    "FavoriteTrack": {
+      "title": "FavoriteTrack",
+      "description": "A track marked as favorite by the signed-in user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "trackId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "source": {
+          "type": "string",
+          "enum": ["audius", "archive", "youtube"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "artist": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "album": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "genre": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "year": {
+          "type": "integer"
+        },
+        "duration": {
+          "type": "integer"
+        },
+        "bitrateLabel": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "artworkUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "archiveFile": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "trackId", "source", "title", "artist", "genre", "duration", "createdAt"]
+    },
+    "DownloadEntry": {
+      "title": "DownloadEntry",
+      "description": "History entry of a track downloaded by the signed-in user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "trackId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "source": {
+          "type": "string",
+          "enum": ["audius", "archive", "youtube"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "artist": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "genre": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "format": {
+          "type": "string",
+          "enum": ["MP3", "ZIP"]
+        },
+        "downloadedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "trackId", "source", "title", "artist", "genre", "format", "downloadedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/playlists/{playlistId}": {
+      "schema": { "$ref": "#/entities/Playlist" },
+      "description": "Private playlists owned by the authenticated user."
+    },
+    "/users/{userId}/favorites/{favId}": {
+      "schema": { "$ref": "#/entities/FavoriteTrack" },
+      "description": "Private favorite tracks owned by the authenticated user."
+    },
+    "/users/{userId}/downloads/{downloadId}": {
+      "schema": { "$ref": "#/entities/DownloadEntry" },
+      "description": "Private download history records owned by the authenticated user."
+    }
+  }
+}

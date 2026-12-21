@@ -1,0 +1,6 @@
+{
+  "name": "Acervo Sonoro",
+  "description": "Plataforma para descobrir músicas completas por gênero, ano e artista, montar playlists personalizadas e baixar lotes em MP3 organizados em pastas com capas embutidas nos metadados.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

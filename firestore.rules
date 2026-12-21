@@ -1,0 +1,127 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn()
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTrackSource(src) {
+      return src is string && src in ['audius', 'archive', 'youtube'];
+    }
+
+    function isValidPlaylist(data, userId) {
+      return data.keys().hasAll(['ownerId', 'name', 'description', 'trackCount', 'tracks', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'description', 'trackCount', 'tracks', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.description is string && data.description.size() <= 200
+        && data.trackCount is int && data.trackCount >= 0 && data.trackCount <= 100
+        && data.tracks is list && data.tracks.size() <= 100
+        && (data.tracks.size() == 0 || data.tracks[0] is map)
+        && data.trackCount == data.tracks.size()
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFavorite(data, userId) {
+      return data.keys().hasAll(['ownerId', 'trackId', 'source', 'title', 'artist', 'genre', 'duration', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'trackId', 'source', 'title', 'artist', 'album', 'genre', 'year', 'duration', 'bitrateLabel', 'artworkUrl', 'archiveFile', 'createdAt'])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.trackId is string && data.trackId.size() >= 1 && data.trackId.size() <= 120
+        && isValidTrackSource(data.source)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 120
+        && (!('album' in data) || (data.album is string && data.album.size() <= 180))
+        && data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 80
+        && (!('year' in data) || (data.year is int && data.year >= 1900 && data.year <= 2030))
+        && data.duration is int && data.duration >= 0 && data.duration <= 7200
+        && (!('bitrateLabel' in data) || (data.bitrateLabel is string && data.bitrateLabel.size() <= 40))
+        && (!('artworkUrl' in data) || (data.artworkUrl is string && data.artworkUrl.size() <= 300))
+        && (!('archiveFile' in data) || (data.archiveFile is string && data.archiveFile.size() <= 240))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDownloadEntry(data, userId) {
+      return data.keys().hasAll(['ownerId', 'trackId', 'source', 'title', 'artist', 'genre', 'format', 'downloadedAt'])
+        && data.keys().hasOnly(['ownerId', 'trackId', 'source', 'title', 'artist', 'genre', 'format', 'downloadedAt'])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.trackId is string && data.trackId.size() >= 1 && data.trackId.size() <= 120
+        && isValidTrackSource(data.source)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 120
+        && data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 80
+        && data.format is string && data.format in ['MP3', 'ZIP']
+        && data.downloadedAt is timestamp;
+    }
+
+    // User Playlists
+    match /users/{userId}/playlists/{playlistId} {
+      allow get: if isOwner(userId) && isValidId(playlistId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(playlistId)
+        && isValidPlaylist(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(playlistId)
+        && isValidPlaylist(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'trackCount', 'tracks', 'updatedAt']);
+      allow delete: if isVerifiedOwner(userId) && isValidId(playlistId);
+    }
+
+    // User Favorite Tracks
+    match /users/{userId}/favorites/{favId} {
+      allow get: if isOwner(userId) && isValidId(favId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(favId)
+        && isValidFavorite(incoming(), userId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedOwner(userId) && isValidId(favId);
+    }
+
+    // User Download History
+    match /users/{userId}/downloads/{downloadId} {
+      allow get: if isOwner(userId) && isValidId(downloadId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(downloadId)
+        && isValidDownloadEntry(incoming(), userId)
+        && incoming().downloadedAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedOwner(userId) && isValidId(downloadId);
+    }
+  }
+}
