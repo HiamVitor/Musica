@@ -1,9 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import heroStudioVinylImg from './assets/images/hero_studio_vinyl_1797815321481.jpg';
 import {
+  Check,
   CheckSquare,
   Clock,
+  Copy,
   Download,
   ExternalLink,
   FileJson,
@@ -26,6 +35,7 @@ import {
   RefreshCw,
   Search,
   Share2,
+  ShieldAlert,
   Shuffle,
   Sparkles,
   Square,
@@ -211,6 +221,15 @@ export default function App() {
   // Firebase Auth & Cloud Sync state
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
+  const [authErrorModal, setAuthErrorModal] = useState<{
+    code: string;
+    title: string;
+    message: string;
+    domain?: string;
+    canRetryRedirect?: boolean;
+  } | null>(null);
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('idle');
   const [initialCloudReadyForUid, setInitialCloudReadyForUid] = useState<string | null>(null);
   const knownCloudPlaylistIdsRef = useRef<Set<string>>(new Set());
@@ -519,6 +538,19 @@ export default function App() {
 
   // Listen to Firebase Auth state (gates all real-time Firestore subscriptions)
   useEffect(() => {
+    getRedirectResult(auth)
+      .then((res) => {
+        if (res?.user) {
+          showToast('Conta conectada! Sincronizando com seus outros dispositivos...');
+        }
+      })
+      .catch((err) => {
+        const code = (err as { code?: string })?.code || '';
+        if (code && code !== 'auth/no-auth-event') {
+          console.error('Firebase redirect sign-in error:', code, err);
+        }
+      });
+
     const unsub = onAuthStateChanged(auth, (user) => {
       setAuthUser(user);
       setAuthReady(true);
@@ -803,11 +835,102 @@ export default function App() {
   }, [authUser, recomputeSyncStatus, showToast]);
 
   const handleSignInGoogle = async () => {
+    if (signingIn) return;
+    setSigningIn(true);
+    setAuthErrorModal(null);
+
+    const isInsideIframe = (() => {
+      try {
+        return window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
+
+    const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+
     try {
       await signInWithPopup(auth, googleProvider);
       showToast('Conta conectada! Sincronizando com seus outros dispositivos...');
+    } catch (err) {
+      const code = (err as { code?: string })?.code || 'unknown';
+      console.error('Google Sign-In error:', code, err);
+
+      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+        if (!isInsideIframe) {
+          showToast('Abrindo login em tela cheia...');
+          try {
+            await signInWithRedirect(auth, googleProvider);
+            return;
+          } catch (redirectErr) {
+            const rCode = (redirectErr as { code?: string })?.code || 'unknown';
+            console.error('Redirect Sign-In fallback error:', rCode, redirectErr);
+            setAuthErrorModal({
+              code: rCode,
+              title: 'Não foi possível concluir o login',
+              message:
+                'O navegador bloqueou a janela de login do Google. Permita pop-ups para este site e tente novamente.',
+            });
+          }
+        } else {
+          setAuthErrorModal({
+            code,
+            title: 'Pop-up bloqueado na pré-visualização',
+            message:
+              'Seu navegador bloqueou a janela de login dentro da pré-visualização. Permita pop-ups ou abra o app diretamente em uma nova aba para entrar com Google.',
+          });
+        }
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthErrorModal({
+          code,
+          title: 'Domínio ainda não autorizado',
+          message:
+            'Este endereço precisa estar na lista de Domínios autorizados do Firebase (Authentication → Settings → Authorized domains) para permitir o login com Google.',
+          domain: currentHost,
+        });
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthErrorModal({
+          code,
+          title: 'Login com Google desativado',
+          message:
+            'Ative o provedor Google em Firebase Console → Authentication → Sign-in method para liberar o login.',
+        });
+      } else if (code === 'auth/network-request-failed') {
+        showToast('Sem conexão para entrar com Google. Verifique sua internet e tente novamente.');
+      } else if (code === 'auth/popup-closed-by-user') {
+        showToast('Janela de login fechada antes de concluir.');
+      } else if (code === 'auth/cancelled-popup-request') {
+        showToast('Aguarde a janela de login já aberta.');
+      } else if (code === 'auth/web-storage-unsupported') {
+        setAuthErrorModal({
+          code,
+          title: 'Armazenamento bloqueado no navegador',
+          message:
+            'Desative o bloqueio de cookies de terceiros ou saia do modo anônimo para conseguir entrar com sua conta Google.',
+        });
+      } else {
+        setAuthErrorModal({
+          code,
+          title: 'Erro ao entrar com Google',
+          message: isInsideIframe
+            ? 'Não foi possível abrir o login aqui dentro. Tente permitir pop-ups ou abrir o app diretamente no navegador.'
+            : 'Não foi possível concluir o login agora. Você também pode tentar pelo modo de redirecionamento.',
+          canRetryRedirect: !isInsideIframe,
+        });
+      }
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleRetrySignInRedirect = async () => {
+    setAuthErrorModal(null);
+    setSigningIn(true);
+    try {
+      await signInWithRedirect(auth, googleProvider);
     } catch {
-      showToast('Login cancelado ou bloqueado pelo navegador.');
+      setSigningIn(false);
+      showToast('Não foi possível iniciar o login por redirecionamento.');
     }
   };
 
@@ -2754,7 +2877,7 @@ export default function App() {
                 onClick={() => setMobileMenuOpen(true)}
                 title={`Conta: ${authUser.email || 'Conectado'}`}
                 aria-label="Conta conectada"
-                className="relative flex h-10 w-10 items-center justify-center rounded-full border border-white/[0.12] bg-[#11141C] transition-colors hover:border-[#3B82F6]/60 lg:hidden"
+                className="relative flex h-9 w-9 items-center justify-center rounded-full border border-white/[0.12] bg-[#11141C] transition-colors hover:border-[#3B82F6]/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]/70 lg:hidden"
               >
                 {authUser.photoURL ? (
                   <img
@@ -2782,11 +2905,16 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleSignInGoogle}
+                disabled={signingIn}
                 title="Entrar com Google para sincronizar músicas offline"
-                className="flex h-10 items-center gap-1.5 rounded-xl border border-[#3B82F6]/40 bg-[#2563EB]/12 px-2.5 text-xs font-semibold text-[#60A5FA] transition-colors hover:bg-[#2563EB]/20 whitespace-nowrap shrink-0 sm:rounded-lg sm:px-3"
+                className="flex h-9 items-center gap-1.5 rounded-lg border border-[#3B82F6]/45 bg-[#2563EB]/12 px-2.5 text-xs font-semibold text-[#60A5FA] transition-colors hover:bg-[#2563EB]/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]/70 disabled:opacity-60 whitespace-nowrap shrink-0 sm:px-3"
               >
-                <LogIn className="h-4 w-4" />
-                <span>Entrar</span>
+                {signingIn ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                ) : (
+                  <LogIn className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>{signingIn ? 'Entrando...' : 'Entrar'}</span>
               </button>
             )}
 
@@ -2796,9 +2924,9 @@ export default function App() {
                 onClick={() =>
                   openBatchDownload(selectedTracks, `Selecao_${selectedTracks.length}_faixas`)
                 }
-                className="flex h-10 items-center gap-1.5 rounded-xl bg-[#2563EB] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 sm:h-auto sm:rounded-lg sm:px-4 sm:py-2"
+                className="flex h-9 items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]/70 whitespace-nowrap shrink-0 sm:px-3.5"
               >
-                <Download className="h-4 w-4" />
+                <Download className="h-3.5 w-3.5 shrink-0" />
                 <span>({selectedTracks.length})</span>
               </button>
             ) : (
@@ -2808,9 +2936,9 @@ export default function App() {
                   setPlaylistModal({ open: true, mode: 'create', pendingTracks: [] })
                 }
                 aria-label="Nova Playlist"
-                className="flex h-10 w-10 items-center justify-center gap-1.5 rounded-xl bg-[#2563EB] text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 sm:h-auto sm:w-auto sm:rounded-lg sm:px-4 sm:py-2"
+                className="flex h-9 w-9 items-center justify-center gap-1.5 rounded-lg bg-[#2563EB] text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]/70 whitespace-nowrap shrink-0 sm:w-auto sm:px-3.5"
               >
-                <Plus className="h-4 w-4" />
+                <Plus className="h-4 w-4 shrink-0" />
                 <span className="hidden sm:inline">Nova Playlist</span>
               </button>
             )}
@@ -4742,6 +4870,94 @@ export default function App() {
         onClose={() => setSharePlaylist(null)}
       />
 
+      {authErrorModal && (
+        <div
+          className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
+          onClick={() => setAuthErrorModal(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={authErrorModal.title}
+            className="w-full max-w-sm rounded-2xl border border-white/[0.12] bg-[#11141C] p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
+                  <ShieldAlert className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="font-display text-base font-semibold text-white">
+                    {authErrorModal.title}
+                  </h3>
+                  <p className="font-mono text-[10px] text-[#9CA3AF]">{authErrorModal.code}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAuthErrorModal(null)}
+                aria-label="Fechar"
+                className="rounded-md p-1 text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="text-xs leading-relaxed text-[#D1D5DB]">{authErrorModal.message}</p>
+
+            {authErrorModal.domain && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.1] bg-[#050505] px-3 py-2.5">
+                <span className="truncate font-mono text-xs text-[#60A5FA]">
+                  {authErrorModal.domain}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(authErrorModal.domain || '').then(() => {
+                      setCopiedDomain(true);
+                      setTimeout(() => setCopiedDomain(false), 2000);
+                    }).catch(() => {});
+                  }}
+                  className="flex shrink-0 items-center gap-1 rounded-md bg-white/[0.08] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#2563EB]"
+                >
+                  {copiedDomain ? (
+                    <>
+                      <Check className="h-3 w-3" />
+                      Copiado
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" />
+                      Copiar
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2 pt-1">
+              {authErrorModal.canRetryRedirect && (
+                <button
+                  type="button"
+                  onClick={handleRetrySignInRedirect}
+                  className="flex-1 rounded-lg border border-[#3B82F6]/45 bg-[#2563EB]/15 py-2.5 text-xs font-semibold text-[#60A5FA] hover:bg-[#2563EB] hover:text-white transition-colors"
+                >
+                  Entrar por redirecionamento
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setAuthErrorModal(null)}
+                className="flex-1 rounded-lg bg-[#2563EB] py-2.5 text-xs font-semibold text-white hover:bg-[#1D4ED8] transition-colors"
+              >
+                Entendi
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <MobileBottomNav
         activeSection={activeSection}
         offlineCount={offlineItems.length}
@@ -4762,7 +4978,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-16 right-3 left-3 z-50 mx-auto max-w-sm rounded-xl border border-white/[0.12] bg-[#191F2C] px-4 py-3 text-xs font-medium text-[#FFFFFF] shadow-xl sm:top-20 sm:left-auto sm:right-6"
+          className="fixed top-[68px] right-3 left-3 z-50 mx-auto max-w-sm rounded-xl border border-white/[0.12] bg-[#191F2C] px-4 py-3 text-xs font-medium text-[#FFFFFF] shadow-xl sm:top-[76px] sm:left-auto sm:right-6"
         >
           {toast}
         </div>

@@ -79,8 +79,8 @@ export function PWAInstallButton({ variant = 'sidebar' }: PWAInstallButtonProps)
 
   const buttonClass =
     variant === 'header'
-      ? 'flex items-center gap-1.5 rounded-lg border border-[#3B82F6]/45 bg-[#2563EB]/15 px-3 py-2 text-xs font-semibold text-[#60A5FA] transition-colors hover:bg-[#2563EB] hover:text-white whitespace-nowrap shrink-0'
-      : 'flex w-full items-center justify-center gap-2 rounded-lg bg-[#2563EB]/15 border border-[#3B82F6]/40 px-3 py-2 text-xs font-semibold text-[#60A5FA] transition-colors hover:bg-[#2563EB] hover:text-white whitespace-nowrap shrink-0';
+      ? 'flex h-9 items-center gap-1.5 rounded-lg border border-[#3B82F6]/45 bg-[#2563EB]/15 px-3 text-xs font-semibold text-[#60A5FA] transition-colors hover:bg-[#2563EB] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]/70 whitespace-nowrap shrink-0'
+      : 'flex w-full items-center justify-center gap-2 rounded-lg bg-[#2563EB]/15 border border-[#3B82F6]/40 px-3 py-2 text-xs font-semibold text-[#60A5FA] transition-colors hover:bg-[#2563EB] hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#3B82F6]/70 whitespace-nowrap shrink-0';
 
   const label = variant === 'header' ? 'Baixar app' : isIOS ? 'Instalar no iPhone' : 'Baixar / Instalar app';
 
