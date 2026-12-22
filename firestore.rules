@@ -123,6 +123,30 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidOfflineSource(src) {
+      return src is string && src in ['audius', 'archive', 'local'];
+    }
+
+    function isValidOfflineEntry(data, userId) {
+      return data.keys().hasAll(['ownerId', 'trackId', 'source', 'title', 'artist', 'genre', 'duration', 'isImported', 'sizeBytes', 'savedAt'])
+        && data.keys().hasOnly(['ownerId', 'trackId', 'source', 'title', 'artist', 'album', 'genre', 'year', 'duration', 'bitrateLabel', 'artworkUrl', 'archiveFile', 'isImported', 'sizeBytes', 'savedAt'])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.trackId is string && data.trackId.size() >= 1 && data.trackId.size() <= 120
+        && isValidOfflineSource(data.source)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 120
+        && (!('album' in data) || (data.album is string && data.album.size() <= 180))
+        && data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 80
+        && (!('year' in data) || (data.year is int && data.year >= 1900 && data.year <= 2030))
+        && data.duration is int && data.duration >= 0 && data.duration <= 7200
+        && (!('bitrateLabel' in data) || (data.bitrateLabel is string && data.bitrateLabel.size() <= 40))
+        && (!('artworkUrl' in data) || (data.artworkUrl is string && data.artworkUrl.size() <= 300))
+        && (!('archiveFile' in data) || (data.archiveFile is string && data.archiveFile.size() <= 240))
+        && data.isImported is bool
+        && data.sizeBytes is int && data.sizeBytes >= 0 && data.sizeBytes <= 83886080
+        && data.savedAt is timestamp;
+    }
+
     // User Playlists
     match /users/{userId}/playlists/{playlistId} {
       allow get: if isOwner(userId) && isValidId(playlistId);
@@ -198,6 +222,23 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['accentTheme', 'visualizerStyle', 'eqPreset', 'customEqGains', 'preampDb', 'eqBypass', 'skipSilence', 'updatedAt']);
       allow delete: if isVerifiedOwner(userId) && prefId == 'main';
+    }
+
+    // User Offline Track Index (synced across all user devices)
+    match /users/{userId}/offlineIndex/{offlineId} {
+      allow get: if isOwner(userId) && isValidId(offlineId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(offlineId)
+        && isValidOfflineEntry(incoming(), userId)
+        && incoming().savedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(offlineId)
+        && isValidOfflineEntry(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().savedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['trackId', 'source', 'title', 'artist', 'album', 'genre', 'year', 'duration', 'bitrateLabel', 'artworkUrl', 'archiveFile', 'isImported', 'sizeBytes', 'savedAt']);
+      allow delete: if isVerifiedOwner(userId) && isValidId(offlineId);
     }
   }
 }

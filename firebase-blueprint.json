@@ -264,6 +264,76 @@
         "skipSilence",
         "updatedAt"
       ]
+    },
+    "OfflineIndexEntry": {
+      "title": "OfflineIndexEntry",
+      "description": "Cross-device index of offline tracks saved by the signed-in user so catalog MP3s automatically download on other devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "trackId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "source": {
+          "type": "string",
+          "enum": ["audius", "archive", "local"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "artist": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "album": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "genre": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "year": {
+          "type": "integer"
+        },
+        "duration": {
+          "type": "integer"
+        },
+        "bitrateLabel": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "artworkUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "archiveFile": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "isImported": {
+          "type": "boolean"
+        },
+        "sizeBytes": {
+          "type": "integer"
+        },
+        "savedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "trackId", "source", "title", "artist", "genre", "duration", "isImported", "sizeBytes", "savedAt"]
     }
   },
   "firestore": {
@@ -286,6 +356,10 @@
     "/users/{userId}/preferences/{prefId}": {
       "schema": { "$ref": "#/entities/UserPreferences" },
       "description": "Theme, visualizer, equalizer, and playback preferences synced across the authenticated user's devices."
+    },
+    "/users/{userId}/offlineIndex/{offlineId}": {
+      "schema": { "$ref": "#/entities/OfflineIndexEntry" },
+      "description": "Index of offline-saved tracks synced across all of the authenticated user's devices."
     }
   }
 }

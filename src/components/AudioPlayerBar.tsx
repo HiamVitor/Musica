@@ -923,7 +923,7 @@ export function AudioPlayerBar({
       )}
 
       <div
-        className="fixed right-0 bottom-0 left-0 z-40 border-t border-white/[0.1] bg-[#0B0D12]/95 backdrop-blur-md lg:left-64"
+        className="fixed right-2 bottom-[calc(70px+env(safe-area-inset-bottom))] left-2 z-40 overflow-hidden rounded-2xl border border-white/[0.12] bg-[#0B0D12]/95 shadow-2xl shadow-black/50 backdrop-blur-xl lg:right-0 lg:bottom-0 lg:left-64 lg:rounded-none lg:border-x-0 lg:border-b-0 lg:border-t lg:border-white/[0.1] lg:shadow-none"
         role="region"
         aria-label="Reprodutor de áudio"
       >
@@ -980,244 +980,308 @@ export function AudioPlayerBar({
         }}
       />
 
-      <div className="mx-auto flex h-[76px] max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
-        {/* Track Info */}
-        <button
-          type="button"
-          onClick={() => setShowExpanded(true)}
-          title="Abrir modo tela cheia (Tocando agora)"
-          className="flex min-w-0 flex-1 items-center gap-3 text-left md:max-w-[250px] hover:opacity-90 transition-opacity"
-        >
-          <div className="h-11 w-11 shrink-0 overflow-hidden rounded-md bg-[#11141C]">
-            <CoverArt src={track.artworkUrl} alt={track.title} className="h-full w-full object-cover" />
-          </div>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-medium text-[#FFFFFF]">{track.title}</p>
-            <p className="truncate text-xs text-[#9CA3AF]">
-              {errorMsg ? (
-                <span className="text-red-400">{errorMsg}</span>
-              ) : (
-                <>
-                  {track.artist}
-                  {track.year ? ` · ${track.year}` : ''}
-                </>
-              )}
-            </p>
-          </div>
-        </button>
-
-        {/* Center Full Playback Controls + Time Bar */}
-        <div className="flex flex-col items-center gap-1 md:flex-1 md:max-w-xl">
-          <div className="flex items-center gap-1.5 sm:gap-2.5">
-            <button
-              type="button"
-              onClick={onToggleShuffle}
-              title={shuffle ? 'Desativar aleatório' : 'Modo aleatório'}
-              aria-label="Modo aleatório"
-              className={`hidden sm:inline-flex rounded-full p-1.5 transition-colors ${
-                shuffle ? 'text-[#60A5FA]' : 'text-[#9CA3AF] hover:text-white'
-              }`}
-            >
-              <Shuffle className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onPrev}
-              title="Pular para música anterior"
-              aria-label="Música anterior"
-              className="rounded-full p-1.5 text-[#D1D5DB] hover:bg-white/[0.08] hover:text-white transition-colors"
-            >
-              <SkipBack className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => seekBy(-10)}
-              title="Voltar 10 segundos"
-              aria-label="Atrasar 10 segundos"
-              className="flex items-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] font-mono text-[#D1D5DB] hover:bg-white/[0.08] hover:text-white transition-colors"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">10</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onPlayStateChange(!isPlaying)}
-              aria-label={isPlaying ? 'Pausar música' : 'Tocar música'}
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-[#2563EB] text-white transition-colors hover:bg-[#1D4ED8]"
-            >
-              {loadingAudio && isPlaying ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : isPlaying ? (
-                <Pause className="h-4 w-4 fill-current" />
-              ) : (
-                <Play className="h-4 w-4 fill-current translate-x-[1px]" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => seekBy(10)}
-              title="Avançar 10 segundos"
-              aria-label="Avançar 10 segundos"
-              className="flex items-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] font-mono text-[#D1D5DB] hover:bg-white/[0.08] hover:text-white transition-colors"
-            >
-              <RotateCw className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">10</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onNext}
-              title="Pular para próxima música"
-              aria-label="Próxima música"
-              className="rounded-full p-1.5 text-[#D1D5DB] hover:bg-white/[0.08] hover:text-white transition-colors"
-            >
-              <SkipForward className="h-4 w-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onCycleRepeat}
-              title={`Repetir: ${repeatMode === 'off' ? 'Desligado' : repeatMode === 'all' ? 'Lista' : 'Faixa'}`}
-              aria-label="Alternar repetição"
-              className={`hidden sm:inline-flex rounded-full p-1.5 transition-colors ${
-                repeatMode !== 'off' ? 'text-[#60A5FA]' : 'text-[#9CA3AF] hover:text-white'
-              }`}
-            >
-              {repeatMode === 'one' ? (
-                <Repeat1 className="h-3.5 w-3.5" />
-              ) : (
-                <Repeat className="h-3.5 w-3.5" />
-              )}
-            </button>
-          </div>
-
-          <div className="hidden w-full items-center gap-2.5 md:flex">
-            <span className="w-11 text-right font-mono text-[11px] text-[#60A5FA] tabular-nums">
-              {formatDuration(currentTime)}
-            </span>
-            <input
-              type="range"
-              min={0}
-              max={progressMax}
-              step={0.5}
-              value={Math.min(currentTime, progressMax)}
-              onChange={(e) => seekAbsolute(Number(e.target.value))}
-              aria-label="Tempo da música"
-              className="studio-slider flex-1"
-            />
-            <span className="w-11 font-mono text-[11px] text-[#9CA3AF] tabular-nums">
-              {formatDuration(progressMax)}
-            </span>
-          </div>
+        {/* Mobile top progress hairline */}
+        <div className="h-[2px] w-full bg-white/[0.08] lg:hidden">
+          <div
+            className="h-full bg-[#2563EB] transition-all duration-150"
+            style={{
+              width: `${progressMax > 0 ? Math.min(100, (currentTime / progressMax) * 100) : 0}%`,
+            }}
+          />
         </div>
 
-        {/* Right Controls */}
-        <div className="flex shrink-0 items-center gap-2">
-          {isYouTube && !showVideo && (
-            <button
-              type="button"
-              onClick={() => setShowVideo(true)}
-              title="Mostrar vídeo do YouTube"
-              className="hidden sm:inline-flex items-center gap-1 rounded-md border border-white/[0.1] px-2 py-1.5 text-[11px] text-[#D1D5DB] hover:bg-white/[0.08]"
-            >
-              <ChevronUp className="h-3.5 w-3.5" />
-              Vídeo
-            </button>
-          )}
+        {/* Mobile compact mini-player (< lg) */}
+        <div className="flex h-[60px] items-center gap-2.5 px-2.5 lg:hidden">
+          <button
+            type="button"
+            onClick={() => setShowExpanded(true)}
+            aria-label="Abrir modo tela cheia"
+            className="flex min-w-0 flex-1 items-center gap-2.5 text-left active:opacity-80"
+          >
+            <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-[#11141C]">
+              <CoverArt src={track.artworkUrl} alt={track.title} className="h-full w-full object-cover" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[13px] font-semibold leading-tight text-[#FFFFFF]">
+                {track.title}
+              </p>
+              <p className="mt-0.5 truncate text-[11px] leading-tight text-[#9CA3AF]">
+                {errorMsg ? (
+                  <span className="text-red-400">{errorMsg}</span>
+                ) : (
+                  <>
+                    {track.artist}
+                    {track.year ? ` · ${track.year}` : ''}
+                  </>
+                )}
+              </p>
+            </div>
+          </button>
 
+          <button
+            type="button"
+            onClick={() => onPlayStateChange(!isPlaying)}
+            aria-label={isPlaying ? 'Pausar música' : 'Tocar música'}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-white active:scale-95 transition-transform"
+          >
+            {loadingAudio && isPlaying ? (
+              <Loader2 className="h-4.5 w-4.5 animate-spin" />
+            ) : isPlaying ? (
+              <Pause className="h-4.5 w-4.5 fill-current" />
+            ) : (
+              <Play className="h-4.5 w-4.5 fill-current translate-x-[1px]" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onNext}
+            aria-label="Próxima música"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#D1D5DB] active:bg-white/[0.1] active:text-white"
+          >
+            <SkipForward className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Desktop full player bar (lg:) */}
+        <div className="mx-auto hidden h-[76px] max-w-[1440px] items-center justify-between gap-3 px-6 lg:flex">
+          {/* Track Info */}
           <button
             type="button"
             onClick={() => setShowExpanded(true)}
             title="Abrir modo tela cheia (Tocando agora)"
-            aria-label="Abrir modo tela cheia"
-            className="rounded-md p-1.5 text-[#9CA3AF] hover:bg-white/[0.08] hover:text-white transition-colors"
+            className="flex min-w-0 flex-1 items-center gap-3 text-left md:max-w-[250px] hover:opacity-90 transition-opacity"
           >
-            <Maximize2 className="h-4 w-4" />
+            <div className="h-11 w-11 shrink-0 overflow-hidden rounded-md bg-[#11141C]">
+              <CoverArt src={track.artworkUrl} alt={track.title} className="h-full w-full object-cover" />
+            </div>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium text-[#FFFFFF]">{track.title}</p>
+              <p className="truncate text-xs text-[#9CA3AF]">
+                {errorMsg ? (
+                  <span className="text-red-400">{errorMsg}</span>
+                ) : (
+                  <>
+                    {track.artist}
+                    {track.year ? ` · ${track.year}` : ''}
+                  </>
+                )}
+              </p>
+            </div>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setShowQueue((v) => !v)}
-            title="Fila de reprodução"
-            aria-label="Abrir fila de reprodução"
-            className={`rounded-md p-1.5 transition-colors ${
-              showQueue ? 'bg-[#2563EB]/15 text-[#60A5FA]' : 'text-[#9CA3AF] hover:text-white'
-            }`}
-          >
-            <ListMusic className="h-4 w-4" />
-          </button>
+          {/* Center Full Playback Controls + Time Bar */}
+          <div className="flex flex-1 max-w-xl flex-col items-center gap-1">
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onToggleShuffle}
+                title={shuffle ? 'Desativar aleatório' : 'Modo aleatório'}
+                aria-label="Modo aleatório"
+                className={`rounded-full p-1.5 transition-colors ${
+                  shuffle ? 'text-[#60A5FA]' : 'text-[#9CA3AF] hover:text-white'
+                }`}
+              >
+                <Shuffle className="h-3.5 w-3.5" />
+              </button>
 
-          <div className="hidden lg:flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setMuted((m) => !m)}
-              aria-label={muted ? 'Ativar som' : 'Silenciar'}
-              className="rounded-md p-1.5 text-[#9CA3AF] hover:text-white transition-colors"
-            >
-              {muted || volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-            </button>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={muted ? 0 : volume}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setVolume(v);
-                if (v > 0 && muted) setMuted(false);
-              }}
-              aria-label="Volume"
-              className="studio-slider w-20"
-            />
+              <button
+                type="button"
+                onClick={onPrev}
+                title="Pular para música anterior"
+                aria-label="Música anterior"
+                className="rounded-full p-1.5 text-[#D1D5DB] hover:bg-white/[0.08] hover:text-white transition-colors"
+              >
+                <SkipBack className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => seekBy(-10)}
+                title="Voltar 10 segundos"
+                aria-label="Atrasar 10 segundos"
+                className="flex items-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] font-mono text-[#D1D5DB] hover:bg-white/[0.08] hover:text-white transition-colors"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>10</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onPlayStateChange(!isPlaying)}
+                aria-label={isPlaying ? 'Pausar música' : 'Tocar música'}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-[#2563EB] text-white transition-colors hover:bg-[#1D4ED8]"
+              >
+                {loadingAudio && isPlaying ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : isPlaying ? (
+                  <Pause className="h-4 w-4 fill-current" />
+                ) : (
+                  <Play className="h-4 w-4 fill-current translate-x-[1px]" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => seekBy(10)}
+                title="Avançar 10 segundos"
+                aria-label="Avançar 10 segundos"
+                className="flex items-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] font-mono text-[#D1D5DB] hover:bg-white/[0.08] hover:text-white transition-colors"
+              >
+                <RotateCw className="h-3.5 w-3.5" />
+                <span>10</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onNext}
+                title="Pular para próxima música"
+                aria-label="Próxima música"
+                className="rounded-full p-1.5 text-[#D1D5DB] hover:bg-white/[0.08] hover:text-white transition-colors"
+              >
+                <SkipForward className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={onCycleRepeat}
+                title={`Repetir: ${repeatMode === 'off' ? 'Desligado' : repeatMode === 'all' ? 'Lista' : 'Faixa'}`}
+                aria-label="Alternar repetição"
+                className={`rounded-full p-1.5 transition-colors ${
+                  repeatMode !== 'off' ? 'text-[#60A5FA]' : 'text-[#9CA3AF] hover:text-white'
+                }`}
+              >
+                {repeatMode === 'one' ? (
+                  <Repeat1 className="h-3.5 w-3.5" />
+                ) : (
+                  <Repeat className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
+
+            <div className="flex w-full items-center gap-2.5">
+              <span className="w-11 text-right font-mono text-[11px] text-[#60A5FA] tabular-nums">
+                {formatDuration(currentTime)}
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={progressMax}
+                step={0.5}
+                value={Math.min(currentTime, progressMax)}
+                onChange={(e) => seekAbsolute(Number(e.target.value))}
+                aria-label="Tempo da música"
+                className="studio-slider flex-1"
+              />
+              <span className="w-11 font-mono text-[11px] text-[#9CA3AF] tabular-nums">
+                {formatDuration(progressMax)}
+              </span>
+            </div>
           </div>
 
-          {isYouTube ? (
-            <div className="flex items-center gap-1.5">
-              {onFindMp3Alternative && (
-                <button
-                  type="button"
-                  onClick={() => onFindMp3Alternative(track)}
-                  title="Procurar versão MP3 licenciada no catálogo"
-                  className="hidden sm:flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-2.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap shrink-0"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Buscar MP3</span>
-                </button>
-              )}
-              <a
-                href={track.externalUrl || `https://www.youtube.com/watch?v=${track.id}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Abrir no YouTube"
-                className="flex items-center gap-1.5 rounded-lg bg-white/[0.08] px-3 py-2 text-xs font-medium text-[#FFFFFF] transition-colors hover:bg-white/[0.16] whitespace-nowrap shrink-0"
+          {/* Right Controls */}
+          <div className="flex shrink-0 items-center gap-2">
+            {isYouTube && !showVideo && (
+              <button
+                type="button"
+                onClick={() => setShowVideo(true)}
+                title="Mostrar vídeo do YouTube"
+                className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] px-2 py-1.5 text-[11px] text-[#D1D5DB] hover:bg-white/[0.08]"
               >
-                <ExternalLink className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">YouTube</span>
-              </a>
-            </div>
-          ) : (
+                <ChevronUp className="h-3.5 w-3.5" />
+                Vídeo
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={() => onDownload(track)}
-              disabled={isDownloading}
-              title="Baixar MP3 com capa embutida"
-              className="flex items-center gap-1.5 rounded-lg bg-white/[0.08] px-3 py-2 text-xs font-medium text-[#FFFFFF] transition-colors hover:bg-[#2563EB] hover:text-white disabled:opacity-60 whitespace-nowrap shrink-0"
+              onClick={() => setShowExpanded(true)}
+              title="Abrir modo tela cheia (Tocando agora)"
+              aria-label="Abrir modo tela cheia"
+              className="rounded-md p-1.5 text-[#9CA3AF] hover:bg-white/[0.08] hover:text-white transition-colors"
             >
-              {isDownloading ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Download className="h-3.5 w-3.5" />
-              )}
-              <span className="hidden sm:inline">Baixar MP3</span>
+              <Maximize2 className="h-4 w-4" />
             </button>
-          )}
+
+            <button
+              type="button"
+              onClick={() => setShowQueue((v) => !v)}
+              title="Fila de reprodução"
+              aria-label="Abrir fila de reprodução"
+              className={`rounded-md p-1.5 transition-colors ${
+                showQueue ? 'bg-[#2563EB]/15 text-[#60A5FA]' : 'text-[#9CA3AF] hover:text-white'
+              }`}
+            >
+              <ListMusic className="h-4 w-4" />
+            </button>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setMuted((m) => !m)}
+                aria-label={muted ? 'Ativar som' : 'Silenciar'}
+                className="rounded-md p-1.5 text-[#9CA3AF] hover:text-white transition-colors"
+              >
+                {muted || volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={muted ? 0 : volume}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setVolume(v);
+                  if (v > 0 && muted) setMuted(false);
+                }}
+                aria-label="Volume"
+                className="studio-slider w-20"
+              />
+            </div>
+
+            {isYouTube ? (
+              <div className="flex items-center gap-1.5">
+                {onFindMp3Alternative && (
+                  <button
+                    type="button"
+                    onClick={() => onFindMp3Alternative(track)}
+                    title="Procurar versão MP3 licenciada no catálogo"
+                    className="flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-2.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap shrink-0"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Buscar MP3</span>
+                  </button>
+                )}
+                <a
+                  href={track.externalUrl || `https://www.youtube.com/watch?v=${track.id}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Abrir no YouTube"
+                  className="flex items-center gap-1.5 rounded-lg bg-white/[0.08] px-3 py-2 text-xs font-medium text-[#FFFFFF] transition-colors hover:bg-white/[0.16] whitespace-nowrap shrink-0"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>YouTube</span>
+                </a>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onDownload(track)}
+                disabled={isDownloading}
+                title="Baixar MP3 com capa embutida"
+                className="flex items-center gap-1.5 rounded-lg bg-white/[0.08] px-3 py-2 text-xs font-medium text-[#FFFFFF] transition-colors hover:bg-[#2563EB] hover:text-white disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                {isDownloading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                <span>Baixar MP3</span>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
       </div>
 
       <NowPlayingModal

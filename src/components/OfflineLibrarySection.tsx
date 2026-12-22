@@ -2,6 +2,7 @@ import { useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   Check,
   CheckSquare,
+  Cloud,
   Download,
   Folder,
   FolderUp,
@@ -10,13 +11,16 @@ import {
   Image as ImageIcon,
   ListMusic,
   Loader2,
+  LogIn,
   Music,
   Pause,
   Pencil,
   Play,
   Plus,
+  RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
+  Smartphone,
   Sparkles,
   Square,
   Trash2,
@@ -52,6 +56,22 @@ export interface ImportProgressInfo {
   currentName: string;
 }
 
+export interface OfflineCloudSyncState {
+  active: boolean;
+  done: number;
+  total: number;
+  currentTitle: string;
+}
+
+export interface RemoteOnlyLocalItem {
+  key: string;
+  title: string;
+  artist: string;
+  album: string;
+  sizeBytes: number;
+  duration: number;
+}
+
 interface OfflineLibrarySectionProps {
   items: OfflineTrackSummary[];
   playlists: Playlist[];
@@ -85,6 +105,13 @@ interface OfflineLibrarySectionProps {
   cleaningNames?: boolean;
   searchQuery?: string;
   onSearchQueryChange?: (q: string) => void;
+  isSignedIn?: boolean;
+  userEmail?: string | null;
+  onSignInGoogle?: () => void;
+  offlineSyncState?: OfflineCloudSyncState | null;
+  pendingCloudCount?: number;
+  onDownloadPendingCloud?: () => void;
+  remoteOnlyLocalItems?: RemoteOnlyLocalItem[];
 }
 
 type OfflineTab = 'all' | 'cached' | 'imported';
@@ -119,6 +146,13 @@ export function OfflineLibrarySection({
   cleaningNames = false,
   searchQuery: externalQuery,
   onSearchQueryChange,
+  isSignedIn = false,
+  userEmail = null,
+  onSignInGoogle,
+  offlineSyncState = null,
+  pendingCloudCount = 0,
+  onDownloadPendingCloud,
+  remoteOnlyLocalItems = [],
 }: OfflineLibrarySectionProps) {
   const [tab, setTab] = useState<OfflineTab>('all');
   const [folderFilter, setFolderFilter] = useState<string>('all');
@@ -401,8 +435,102 @@ export function OfflineLibrarySection({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
+      {/* Cloud Offline Sync Banner */}
+      {!isSignedIn && onSignInGoogle ? (
+        <div className="flex flex-col gap-3 rounded-2xl border border-[#3B82F6]/30 bg-[#11141C] p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3 min-w-0">
+            <Cloud className="mt-0.5 h-5 w-5 shrink-0 text-[#60A5FA]" />
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-[#FFFFFF]">
+                Sincronize suas músicas offline em todos os aparelhos
+              </p>
+              <p className="mt-0.5 text-xs leading-relaxed text-[#9CA3AF]">
+                Entre com sua conta Google para baixar automaticamente suas músicas offline do catálogo no celular, tablet e computador.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onSignInGoogle}
+            className="flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap"
+          >
+            <LogIn className="h-4 w-4" />
+            Entrar com Google
+          </button>
+        </div>
+      ) : isSignedIn && offlineSyncState?.active ? (
+        <div className="rounded-2xl border border-[#3B82F6]/35 bg-[#11141C] p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <span className="flex min-w-0 items-center gap-2 font-medium text-[#FFFFFF]">
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#60A5FA]" />
+              <span className="truncate">
+                Sincronizando offline: {offlineSyncState.currentTitle || 'preparando...'}
+              </span>
+            </span>
+            <span className="shrink-0 font-mono text-[#60A5FA] tabular-nums">
+              {offlineSyncState.done}/{offlineSyncState.total}
+            </span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+            <div
+              className="h-full rounded-full bg-[#2563EB] transition-all duration-200"
+              style={{
+                width: `${
+                  offlineSyncState.total > 0
+                    ? Math.min(100, Math.round((offlineSyncState.done / offlineSyncState.total) * 100))
+                    : 0
+                }%`,
+              }}
+            />
+          </div>
+        </div>
+      ) : isSignedIn && pendingCloudCount > 0 ? (
+        <div className="flex flex-col gap-3 rounded-2xl border border-[#3B82F6]/30 bg-[#11141C] p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3 min-w-0">
+            <Cloud className="h-5 w-5 shrink-0 text-[#60A5FA]" />
+            <p className="text-xs text-[#D1D5DB]">
+              <span className="font-mono font-semibold text-[#60A5FA] tabular-nums">
+                {pendingCloudCount}
+              </span>{' '}
+              {pendingCloudCount === 1
+                ? 'música offline da sua conta ainda não está neste aparelho.'
+                : 'músicas offline da sua conta ainda não estão neste aparelho.'}
+            </p>
+          </div>
+          {onDownloadPendingCloud && (
+            <button
+              type="button"
+              onClick={onDownloadPendingCloud}
+              className="flex min-h-[40px] shrink-0 items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] whitespace-nowrap"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Baixar pendentes
+            </button>
+          )}
+        </div>
+      ) : isSignedIn ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#0B0D12] px-4 py-2.5 text-xs text-[#9CA3AF]">
+          <span className="flex items-center gap-2 min-w-0">
+            <Cloud className="h-4 w-4 shrink-0 text-emerald-400" />
+            <span className="truncate">
+              Sincronização offline ativa{userEmail ? ` · ${userEmail}` : ''}
+            </span>
+          </span>
+          {onDownloadPendingCloud && (
+            <button
+              type="button"
+              onClick={onDownloadPendingCloud}
+              className="inline-flex items-center gap-1.5 font-medium text-[#60A5FA] hover:underline shrink-0"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Verificar nuvem
+            </button>
+          )}
+        </div>
+      ) : null}
+
       <div
-        className={`flex flex-col gap-5 rounded-2xl border p-6 transition-colors ${
+        className={`flex flex-col gap-5 rounded-2xl border p-4 sm:p-6 transition-colors ${
           isDragging
             ? 'border-[#3B82F6] bg-[#2563EB]/10'
             : 'border-white/[0.08] bg-[#11141C]'
@@ -1256,6 +1384,42 @@ export function OfflineLibrarySection({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {isSignedIn && remoteOnlyLocalItems.length > 0 && (
+        <div className="rounded-2xl border border-white/[0.08] bg-[#0B0D12] p-4 sm:p-5 space-y-3">
+          <div className="flex items-start gap-2.5">
+            <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-[#9CA3AF]" />
+            <div>
+              <h2 className="text-sm font-semibold text-[#FFFFFF]">
+                Arquivos locais em outro aparelho ({remoteOnlyLocalItems.length})
+              </h2>
+              <p className="mt-0.5 text-xs leading-relaxed text-[#9CA3AF]">
+                Estes MP3s foram enviados manualmente do outro dispositivo. A lista sincroniza na sua conta, mas o arquivo de áudio bruto precisa ser importado em cada aparelho.
+              </p>
+            </div>
+          </div>
+          <div className="divide-y divide-white/[0.06]">
+            {remoteOnlyLocalItems.map((rem) => (
+              <div
+                key={rem.key}
+                className="flex items-center justify-between gap-3 py-2.5 text-xs"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium text-[#D1D5DB]">{rem.title}</p>
+                  <p className="truncate text-[11px] text-[#6B7280]">
+                    {rem.artist}
+                    {rem.album ? ` · ${rem.album}` : ''}
+                    <span> · No outro aparelho (arquivo local)</span>
+                  </p>
+                </div>
+                <span className="shrink-0 font-mono text-[11px] text-[#6B7280] tabular-nums">
+                  {formatBytes(rem.sizeBytes)}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </section>

@@ -15,6 +15,7 @@ import {
   List,
   ListMusic,
   Loader2,
+  LogIn,
   Menu,
   Mic,
   MicOff,
@@ -37,11 +38,14 @@ import { CoverArt } from './components/CoverArt.tsx';
 import { DownloadModal } from './components/DownloadModal.tsx';
 import { ListFilterSortBar } from './components/ListFilterSortBar.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
+import { MobileBottomNav } from './components/MobileBottomNav.tsx';
 import {
   OFFLINE_TARGET_AUTO,
   OFFLINE_TARGET_HIAM,
   OfflineLibrarySection,
   type ImportProgressInfo,
+  type OfflineCloudSyncState,
+  type RemoteOnlyLocalItem,
 } from './components/OfflineLibrarySection.tsx';
 import { PlaylistCover, resizeImageFileToDataUrl } from './components/PlaylistCover.tsx';
 import { PlaylistModal } from './components/PlaylistModal.tsx';
@@ -85,16 +89,21 @@ import {
   addCloudDownload,
   addCloudFavorite,
   clearCloudRecentPlays,
+  deleteCloudOfflineEntriesBatch,
+  deleteCloudOfflineEntry,
   deleteCloudPlaylist,
   removeCloudFavorite,
   saveCloudPlaylist,
   saveCloudPreferences,
   subscribeCloudDownloads,
   subscribeCloudFavorites,
+  subscribeCloudOfflineIndex,
   subscribeCloudPlaylists,
   subscribeCloudPreferences,
   subscribeCloudRecentPlays,
+  upsertCloudOfflineEntry,
   upsertCloudRecentPlay,
+  type CloudOfflineIndexItem,
   type CloudSyncMeta,
   type CloudUserPreferences,
 } from './firebase/syncService.ts';
@@ -208,14 +217,23 @@ export default function App() {
   const prefsExistInCloudRef = useRef(false);
   const lastSyncedPrefsJsonRef = useRef<string>('');
   const seededLocalForUidRef = useRef<string | null>(null);
+  const offlineSeededForUidRef = useRef<string | null>(null);
+  const offlineAttemptedKeysRef = useRef<Set<string>>(new Set());
+  const offlineSyncRunningRef = useRef(false);
+  const [cloudOfflineIndex, setCloudOfflineIndex] = useState<CloudOfflineIndexItem[]>([]);
+  const [offlineSyncState, setOfflineSyncState] = useState<OfflineCloudSyncState | null>(null);
   const syncMetaRef = useRef<
-    Record<'playlists' | 'favorites' | 'downloads' | 'recent' | 'prefs', CloudSyncMeta & { ready: boolean }>
+    Record<
+      'playlists' | 'favorites' | 'downloads' | 'recent' | 'prefs' | 'offlineIndex',
+      CloudSyncMeta & { ready: boolean }
+    >
   >({
     playlists: { fromCache: true, hasPendingWrites: false, ready: false },
     favorites: { fromCache: true, hasPendingWrites: false, ready: false },
     downloads: { fromCache: true, hasPendingWrites: false, ready: false },
     recent: { fromCache: true, hasPendingWrites: false, ready: false },
     prefs: { fromCache: true, hasPendingWrites: false, ready: false },
+    offlineIndex: { fromCache: true, hasPendingWrites: false, ready: false },
   });
 
   // Catalog state
@@ -527,7 +545,10 @@ export default function App() {
       downloads: { fromCache: true, hasPendingWrites: false, ready: false },
       recent: { fromCache: true, hasPendingWrites: false, ready: false },
       prefs: { fromCache: true, hasPendingWrites: false, ready: false },
+      offlineIndex: { fromCache: true, hasPendingWrites: false, ready: false },
     };
+    offlineSeededForUidRef.current = null;
+    offlineAttemptedKeysRef.current.clear();
     setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'syncing');
 
     const markReadyAndUpdate = (
@@ -662,6 +683,17 @@ export default function App() {
       handleSubError
     );
 
+    const unsubOfflineIndex = subscribeCloudOfflineIndex(
+      uid,
+      ({ data: cloudOffline, meta }) => {
+        if (cloudOffline.length > 0 || !meta.fromCache) {
+          setCloudOfflineIndex(cloudOffline);
+        }
+        markReadyAndUpdate('offlineIndex', meta);
+      },
+      handleSubError
+    );
+
     const handleOnline = () => {
       setSyncStatus('syncing');
       flushCloudSync().then((res) => {
@@ -681,6 +713,7 @@ export default function App() {
       unsubDownloads();
       unsubRecent();
       unsubPrefs();
+      unsubOfflineIndex();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
@@ -781,6 +814,10 @@ export default function App() {
   const handleSignOut = async () => {
     try {
       clearYouTubeToken();
+      setCloudOfflineIndex([]);
+      setOfflineSyncState(null);
+      offlineSeededForUidRef.current = null;
+      offlineAttemptedKeysRef.current.clear();
       await signOut(auth);
       showToast('Você saiu da conta. Seus dados continuam salvos localmente.');
     } catch {}
@@ -1177,6 +1214,123 @@ export default function App() {
 
   const offlineKeys = useMemo(() => new Set(offlineItems.map((i) => i.key)), [offlineItems]);
 
+  const pendingCloudCatalogItems = useMemo(
+    () =>
+      cloudOfflineIndex.filter(
+        (entry) =>
+          (entry.track.source === 'audius' || entry.track.source === 'archive') &&
+          !offlineKeys.has(entry.key)
+      ),
+    [cloudOfflineIndex, offlineKeys]
+  );
+
+  const remoteOnlyLocalItems: RemoteOnlyLocalItem[] = useMemo(
+    () =>
+      cloudOfflineIndex
+        .filter((entry) => entry.track.source === 'local' && !offlineKeys.has(entry.key))
+        .map((entry) => ({
+          key: entry.key,
+          title: entry.track.title,
+          artist: entry.track.artist,
+          album: entry.track.album,
+          sizeBytes: entry.sizeBytes,
+          duration: entry.track.duration,
+        })),
+    [cloudOfflineIndex, offlineKeys]
+  );
+
+  const runCloudOfflineAutoDownload = useCallback(
+    async (entries: CloudOfflineIndexItem[], manual = false) => {
+      if (offlineSyncRunningRef.current || entries.length === 0) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (manual) showToast('Sem internet agora. Conecte-se para baixar as faixas pendentes.');
+        return;
+      }
+      offlineSyncRunningRef.current = true;
+      setOfflineSyncState({
+        active: true,
+        done: 0,
+        total: entries.length,
+        currentTitle: entries[0]?.track.title || '',
+      });
+      let downloaded = 0;
+      let failed = 0;
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        offlineAttemptedKeysRef.current.add(entry.key);
+        setOfflineSyncState({
+          active: true,
+          done: i,
+          total: entries.length,
+          currentTitle: entry.track.title,
+        });
+        try {
+          const directUrl = triggerSingleDownloadUrl(entry.track);
+          await cacheCatalogTrackOffline(entry.track, directUrl);
+          downloaded++;
+        } catch {
+          failed++;
+        }
+      }
+      await refreshOfflineList(false);
+      setOfflineSyncState(null);
+      offlineSyncRunningRef.current = false;
+      if (downloaded > 0) {
+        showToast(
+          failed > 0
+            ? `${downloaded} música(s) offline sincronizada(s) neste aparelho (${failed} falhou).`
+            : `${downloaded} música(s) offline sincronizada(s) automaticamente neste aparelho!`
+        );
+      } else if (manual && failed > 0) {
+        showToast('Não foi possível baixar as faixas pendentes agora.');
+      }
+    },
+    [refreshOfflineList, showToast]
+  );
+
+  // Seed existing local offline tracks into cloud offlineIndex once per signed-in user
+  useEffect(() => {
+    if (!authUser || initialCloudReadyForUid !== authUser.uid) return;
+    if (offlineSeededForUidRef.current === authUser.uid) return;
+    if (offlineItems.length === 0) return;
+    offlineSeededForUidRef.current = authUser.uid;
+    const uid = authUser.uid;
+    const cloudKeys = new Set(cloudOfflineIndex.map((e) => e.key));
+    const missingInCloud = offlineItems.filter((item) => !cloudKeys.has(item.key));
+    if (missingInCloud.length === 0) return;
+    const seed = async () => {
+      for (const item of missingInCloud.slice(0, 100)) {
+        try {
+          await upsertCloudOfflineEntry(uid, item.track, item.sizeBytes, item.isImported);
+        } catch {}
+      }
+    };
+    void seed();
+  }, [authUser, initialCloudReadyForUid, offlineItems, cloudOfflineIndex]);
+
+  // Automatically background-download missing catalog offline tracks from user's account
+  useEffect(() => {
+    if (!authUser || initialCloudReadyForUid !== authUser.uid) return;
+    if (offlineSyncRunningRef.current) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    const toDownload = pendingCloudCatalogItems.filter(
+      (entry) => !offlineAttemptedKeysRef.current.has(entry.key)
+    );
+    if (toDownload.length === 0) return;
+    void runCloudOfflineAutoDownload(toDownload, false);
+  }, [authUser, initialCloudReadyForUid, pendingCloudCatalogItems, runCloudOfflineAutoDownload]);
+
+  const handleDownloadPendingCloud = useCallback(() => {
+    if (pendingCloudCatalogItems.length === 0) {
+      showToast('Todas as músicas offline da sua conta já estão neste aparelho.');
+      return;
+    }
+    for (const entry of pendingCloudCatalogItems) {
+      offlineAttemptedKeysRef.current.delete(entry.key);
+    }
+    void runCloudOfflineAutoDownload(pendingCloudCatalogItems, true);
+  }, [pendingCloudCatalogItems, runCloudOfflineAutoDownload, showToast]);
+
   // Derived sets for fast lookup
   const favoriteKeys = useMemo(() => new Set(favorites.map(trackKey)), [favorites]);
   const downloadedKeys = useMemo(
@@ -1540,6 +1694,9 @@ export default function App() {
       if (offlineKeys.has(key)) {
         try {
           await deleteOfflineTrack(key);
+          if (authUser) {
+            deleteCloudOfflineEntry(authUser.uid, key).catch(() => {});
+          }
           await refreshOfflineList();
           showToast(`"${track.title}" removida do armazenamento offline.`);
         } catch {
@@ -1550,7 +1707,10 @@ export default function App() {
       setSavingOfflineKeys((prev) => new Set(prev).add(key));
       showToast(`Salvando "${track.title}" para ouvir offline...`);
       try {
-        await cacheCatalogTrackOffline(track, triggerSingleDownloadUrl(track));
+        const record = await cacheCatalogTrackOffline(track, triggerSingleDownloadUrl(track));
+        if (authUser) {
+          upsertCloudOfflineEntry(authUser.uid, record.track, record.sizeBytes, false).catch(() => {});
+        }
         await refreshOfflineList();
         const { playlistName } = appendTracksToOfflineTarget([track]);
         showToast(`"${track.title}" salva offline e adicionada à playlist "${playlistName}"!`);
@@ -1564,13 +1724,16 @@ export default function App() {
         });
       }
     },
-    [offlineKeys, refreshOfflineList, appendTracksToOfflineTarget, showToast]
+    [offlineKeys, authUser, refreshOfflineList, appendTracksToOfflineTarget, showToast]
   );
 
   const handleRemoveOffline = useCallback(
     async (key: string) => {
       try {
         await deleteOfflineTrack(key);
+        if (authUser) {
+          deleteCloudOfflineEntry(authUser.uid, key).catch(() => {});
+        }
         await refreshOfflineList();
         if (key.startsWith('local:')) {
           setPlaylists((prev) =>
@@ -1587,7 +1750,7 @@ export default function App() {
         showToast('Não foi possível remover a faixa.');
       }
     },
-    [refreshOfflineList, showToast]
+    [authUser, refreshOfflineList, showToast]
   );
 
   const handleCleanOfflineNames = useCallback(async () => {
@@ -1649,6 +1812,9 @@ export default function App() {
           removed++;
         } catch {}
       }
+      if (authUser && removed > 0) {
+        deleteCloudOfflineEntriesBatch(authUser.uid, keys).catch(() => {});
+      }
       await refreshOfflineList(false);
       setPlaylists((prev) =>
         prev.map((pl) => {
@@ -1661,7 +1827,7 @@ export default function App() {
       setPlayQueue((prev) => prev.filter((t) => !keySet.has(trackKey(t))));
       showToast(`${removed} música(s) repetida(s) removida(s)!`);
     },
-    [refreshOfflineList, showToast]
+    [authUser, refreshOfflineList, showToast]
   );
 
   const handleRemovePlaylistDuplicates = useCallback(
@@ -1757,6 +1923,9 @@ export default function App() {
           removed++;
         } catch {}
       }
+      if (authUser && removed > 0) {
+        deleteCloudOfflineEntriesBatch(authUser.uid, keys).catch(() => {});
+      }
       await refreshOfflineList(false);
       setPlaylists((prev) =>
         prev.map((pl) => {
@@ -1769,7 +1938,7 @@ export default function App() {
       setPlayQueue((prev) => prev.filter((t) => !keySet.has(trackKey(t))));
       showToast(`${removed} música(s) removida(s) do dispositivo.`);
     },
-    [refreshOfflineList, showToast]
+    [authUser, refreshOfflineList, showToast]
   );
 
   const smartPlaylists = useMemo(
@@ -1949,6 +2118,9 @@ export default function App() {
         try {
           const record = await importLocalAudioFile(file);
           importedTracks.push(record.track);
+          if (authUser) {
+            upsertCloudOfflineEntry(authUser.uid, record.track, record.sizeBytes, true).catch(() => {});
+          }
         } catch {
           failed += 1;
         }
@@ -1967,7 +2139,7 @@ export default function App() {
         showToast('Nenhum arquivo de áudio válido selecionado.');
       }
     },
-    [refreshOfflineList, appendTracksToOfflineTarget, showToast]
+    [authUser, refreshOfflineList, appendTracksToOfflineTarget, showToast]
   );
 
   const handleImportDetectedTracks = useCallback(
@@ -1994,6 +2166,9 @@ export default function App() {
             coverBlob: item.coverFile || null,
           });
           importedTracks.push(record.track);
+          if (authUser) {
+            upsertCloudOfflineEntry(authUser.uid, record.track, record.sizeBytes, true).catch(() => {});
+          }
           const list = byFolder.get(item.folderName) || [];
           list.push(record.track);
           byFolder.set(item.folderName, list);
@@ -2113,6 +2288,7 @@ export default function App() {
       }
     },
     [
+      authUser,
       offlineUploadTarget,
       playlists,
       refreshOfflineList,
@@ -2456,13 +2632,13 @@ export default function App() {
 
       <div className="flex min-h-screen flex-col lg:pl-64">
         {/* Top Bar */}
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-white/[0.08] bg-[#050505]/90 px-4 backdrop-blur-md sm:px-6 lg:px-8">
-          <div className="flex flex-1 items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2.5 border-b border-white/[0.08] bg-[#050505]/92 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-lg sm:px-6 lg:h-16 lg:gap-4 lg:px-8">
+          <div className="flex flex-1 items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Abrir menu"
-              className="lg:hidden rounded-lg p-2 text-[#D1D5DB] hover:bg-white/[0.06] shrink-0"
+              className="hidden sm:inline-flex lg:hidden rounded-lg p-2 text-[#D1D5DB] hover:bg-white/[0.06] shrink-0"
             >
               <Menu className="h-5 w-5" />
             </button>
@@ -2526,7 +2702,7 @@ export default function App() {
                     }}
                     placeholder={headerPlaceholder}
                     aria-label={headerPlaceholder}
-                    className="w-full rounded-lg border border-white/[0.08] bg-[#11141C] py-2 pr-16 pl-10 text-sm text-[#FFFFFF] placeholder-[#6B7280] transition-colors focus:border-[#3B82F6] focus:outline-none"
+                    className="w-full rounded-xl border border-white/[0.08] bg-[#11141C] py-2 pr-16 pl-9 text-[15px] text-[#FFFFFF] placeholder-[#6B7280] transition-colors focus:border-[#3B82F6] focus:outline-none sm:rounded-lg sm:pl-10 sm:text-sm"
                   />
                   <div className="absolute top-1/2 right-2 -translate-y-1/2 flex items-center gap-0.5">
                     {headerSearchVal && (
@@ -2567,18 +2743,63 @@ export default function App() {
             })()}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <PWAInstallButton variant="header" />
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="hidden sm:flex">
+              <PWAInstallButton variant="header" />
+            </div>
+
+            {authUser ? (
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                title={`Conta: ${authUser.email || 'Conectado'}`}
+                aria-label="Conta conectada"
+                className="relative flex h-10 w-10 items-center justify-center rounded-full border border-white/[0.12] bg-[#11141C] transition-colors hover:border-[#3B82F6]/60 lg:hidden"
+              >
+                {authUser.photoURL ? (
+                  <img
+                    src={authUser.photoURL}
+                    alt=""
+                    className="h-full w-full rounded-full object-cover"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <span className="text-xs font-bold text-[#60A5FA]">
+                    {(authUser.email || 'U').charAt(0).toUpperCase()}
+                  </span>
+                )}
+                <span
+                  className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-[#050505] ${
+                    syncStatus === 'synced'
+                      ? 'bg-emerald-400'
+                      : syncStatus === 'syncing'
+                        ? 'animate-pulse bg-[#60A5FA]'
+                        : 'bg-amber-400'
+                  }`}
+                />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleSignInGoogle}
+                title="Entrar com Google para sincronizar músicas offline"
+                className="flex h-10 items-center gap-1.5 rounded-xl border border-[#3B82F6]/40 bg-[#2563EB]/12 px-2.5 text-xs font-semibold text-[#60A5FA] transition-colors hover:bg-[#2563EB]/20 whitespace-nowrap shrink-0 sm:rounded-lg sm:px-3"
+              >
+                <LogIn className="h-4 w-4" />
+                <span>Entrar</span>
+              </button>
+            )}
+
             {selectedTracks.length > 0 ? (
               <button
                 type="button"
                 onClick={() =>
                   openBatchDownload(selectedTracks, `Selecao_${selectedTracks.length}_faixas`)
                 }
-                className="flex items-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap shrink-0"
+                className="flex h-10 items-center gap-1.5 rounded-xl bg-[#2563EB] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 sm:h-auto sm:rounded-lg sm:px-4 sm:py-2"
               >
                 <Download className="h-4 w-4" />
-                <span>Baixar ({selectedTracks.length})</span>
+                <span>({selectedTracks.length})</span>
               </button>
             ) : (
               <button
@@ -2586,11 +2807,11 @@ export default function App() {
                 onClick={() =>
                   setPlaylistModal({ open: true, mode: 'create', pendingTracks: [] })
                 }
-                className="flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3 sm:px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap shrink-0"
+                aria-label="Nova Playlist"
+                className="flex h-10 w-10 items-center justify-center gap-1.5 rounded-xl bg-[#2563EB] text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 sm:h-auto sm:w-auto sm:rounded-lg sm:px-4 sm:py-2"
               >
                 <Plus className="h-4 w-4" />
                 <span className="hidden sm:inline">Nova Playlist</span>
-                <span className="sm:hidden">Nova</span>
               </button>
             )}
           </div>
@@ -2598,11 +2819,15 @@ export default function App() {
 
         {/* Main Viewport */}
         <main
-          className={`flex-1 px-4 py-6 sm:px-6 lg:px-8 ${
-            currentTrack ? 'pb-36' : selectedTracks.length > 0 ? 'pb-24' : 'pb-12'
+          className={`flex-1 px-3 py-4 sm:px-6 sm:py-6 lg:px-8 ${
+            currentTrack
+              ? 'pb-[calc(152px+env(safe-area-inset-bottom))] lg:pb-36'
+              : selectedTracks.length > 0
+                ? 'pb-[calc(140px+env(safe-area-inset-bottom))] lg:pb-24'
+                : 'pb-[calc(88px+env(safe-area-inset-bottom))] lg:pb-12'
           }`}
         >
-          <div className="mx-auto max-w-[1360px] space-y-6">
+          <div className="mx-auto max-w-[1360px] space-y-5 sm:space-y-6">
             {/* YOUTUBE SEARCH VIEW */}
             {activeSection === 'youtube' && (
               <section className="space-y-6">
@@ -2992,6 +3217,13 @@ export default function App() {
                 cleaningNames={cleaningNames}
                 searchQuery={offlineQuery}
                 onSearchQueryChange={setOfflineQuery}
+                isSignedIn={Boolean(authUser)}
+                userEmail={authUser?.email ?? null}
+                onSignInGoogle={handleSignInGoogle}
+                offlineSyncState={offlineSyncState}
+                pendingCloudCount={pendingCloudCatalogItems.length}
+                onDownloadPendingCloud={handleDownloadPendingCloud}
+                remoteOnlyLocalItems={remoteOnlyLocalItems}
               />
             )}
 
@@ -3589,41 +3821,41 @@ export default function App() {
                     <img
                       src={HERO_IMAGE}
                       alt="Estúdio de masterização analógica com acervo de vinis"
-                      className="h-56 w-full object-cover object-center sm:h-64"
+                      className="absolute inset-0 h-full w-full object-cover object-center"
                     />
-                    <div className="absolute inset-0 bg-gradient-to-r from-[#050505]/95 via-[#050505]/75 to-[#050505]/30" />
-                    <div className="absolute inset-0 flex flex-col justify-center px-6 py-6 sm:px-10">
-                      <h1 className="max-w-xl font-display text-2xl font-bold tracking-tight text-[#FFFFFF] sm:text-4xl leading-tight">
+                    <div className="absolute inset-0 bg-gradient-to-r from-[#050505]/95 via-[#050505]/82 to-[#050505]/40" />
+                    <div className="relative flex min-h-[212px] flex-col justify-center px-4 py-5 sm:min-h-[256px] sm:px-10 sm:py-6">
+                      <h1 className="max-w-xl font-display text-xl font-bold tracking-tight text-[#FFFFFF] sm:text-4xl leading-tight">
                         Apenas músicas originais em MP3 com capas embutidas
                       </h1>
-                      <p className="mt-2.5 max-w-lg text-sm leading-relaxed text-[#D1D5DB]">
+                      <p className="mt-2 max-w-lg text-xs leading-relaxed text-[#D1D5DB] sm:mt-2.5 sm:text-sm">
                         Todas as faixas aqui são gratuitas, completas e prontas para tocar, adicionar em playlists e baixar em MP3 ou ZIP — sem remixes nem covers.
                       </p>
-                      <div className="mt-5 flex flex-wrap items-center gap-3">
+                      <div className="mt-4 flex flex-wrap items-center gap-2 sm:mt-5 sm:gap-3">
                         <button
                           type="button"
                           onClick={() => setActiveSection('artistas')}
-                          className="rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap shrink-0"
+                          className="min-h-[38px] rounded-lg bg-[#2563EB] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 sm:px-4"
                         >
                           Buscar MP3 por artista
                         </button>
                         <button
                           type="button"
                           onClick={() => setActiveSection('generos')}
-                          className="rounded-lg border border-white/20 bg-black/30 px-4 py-2 text-xs font-medium text-white backdrop-blur-xs transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
+                          className="min-h-[38px] rounded-lg border border-white/20 bg-black/30 px-3.5 py-2 text-xs font-medium text-white backdrop-blur-xs transition-colors hover:bg-white/10 whitespace-nowrap shrink-0 sm:px-4"
                         >
                           Explorar por gênero
                         </button>
                         <button
                           type="button"
                           onClick={() => setActiveSection('anos')}
-                          className="rounded-lg border border-white/20 bg-black/30 px-4 py-2 text-xs font-medium text-white backdrop-blur-xs transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
+                          className="hidden sm:inline-flex min-h-[38px] rounded-lg border border-white/20 bg-black/30 px-4 py-2 text-xs font-medium text-white backdrop-blur-xs transition-colors hover:bg-white/10 whitespace-nowrap shrink-0"
                         >
                           Filtrar por ano
                         </button>
                       </div>
-                      <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-[#D1D5DB]">
-                        <span className="text-[#9CA3AF]">Sugestões grátis:</span>
+                      <div className="no-scrollbar mt-4 flex flex-nowrap items-center gap-2 overflow-x-auto pb-0.5 text-xs text-[#D1D5DB] sm:flex-wrap sm:overflow-visible sm:pb-0">
+                        <span className="shrink-0 text-[#9CA3AF]">Sugestões grátis:</span>
                         <button
                           type="button"
                           onClick={() => {
@@ -3763,9 +3995,9 @@ export default function App() {
                 {!(activeSection === 'artistas' && artistSearched) && (
                 <section
                   aria-label="Filtros do catálogo"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#11141C] p-3"
+                  className="flex flex-col gap-2.5 rounded-xl border border-white/[0.08] bg-[#11141C] p-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:p-3"
                 >
-                  <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                  <div className="no-scrollbar flex flex-nowrap items-center gap-2 overflow-x-auto pb-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0 flex-1 min-w-0">
                     <select
                       value={selectedGenre}
                       onChange={(e) => setSelectedGenre(e.target.value)}
@@ -4327,8 +4559,10 @@ export default function App() {
       {/* Floating Multi-Select Bar */}
       {selectedTracks.length > 0 && (
         <div
-          className={`fixed left-4 right-4 z-30 mx-auto max-w-2xl rounded-xl border border-[#3B82F6]/40 bg-[#11141C]/95 px-4 py-3 shadow-2xl backdrop-blur-md lg:left-[calc(16rem+1rem)] ${
-            currentTrack ? 'bottom-[88px]' : 'bottom-4'
+          className={`fixed left-3 right-3 z-30 mx-auto max-w-2xl rounded-xl border border-[#3B82F6]/40 bg-[#11141C]/95 px-3.5 py-3 shadow-2xl backdrop-blur-md lg:left-[calc(16rem+1rem)] lg:right-4 ${
+            currentTrack
+              ? 'bottom-[calc(142px+env(safe-area-inset-bottom))] lg:bottom-[88px]'
+              : 'bottom-[calc(74px+env(safe-area-inset-bottom))] lg:bottom-4'
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -4508,13 +4742,27 @@ export default function App() {
         onClose={() => setSharePlaylist(null)}
       />
 
+      <MobileBottomNav
+        activeSection={activeSection}
+        offlineCount={offlineItems.length}
+        offlineDownloading={Boolean(offlineSyncState?.active)}
+        user={authUser}
+        syncStatus={syncStatus}
+        onSelectSection={(sec) => {
+          setActivePlaylistId(null);
+          setActiveSmartId(null);
+          setActiveSection(sec);
+        }}
+        onOpenMenu={() => setMobileMenuOpen(true)}
+      />
+
       <OfflineIndicator />
 
       {toast && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-20 right-4 z-50 max-w-sm rounded-lg border border-white/[0.12] bg-[#191F2C] px-4 py-3 text-xs font-medium text-[#FFFFFF] shadow-xl sm:right-6"
+          className="fixed top-16 right-3 left-3 z-50 mx-auto max-w-sm rounded-xl border border-white/[0.12] bg-[#191F2C] px-4 py-3 text-xs font-medium text-[#FFFFFF] shadow-xl sm:top-20 sm:left-auto sm:right-6"
         >
           {toast}
         </div>

@@ -578,3 +578,167 @@ export async function saveCloudPreferences(
     handleFirestoreError(err, existsInCloud ? OperationType.UPDATE : OperationType.CREATE, path);
   }
 }
+
+export interface CloudOfflineIndexItem {
+  docId: string;
+  key: string;
+  track: MusicTrack;
+  isImported: boolean;
+  sizeBytes: number;
+  savedAt: string;
+}
+
+function normalizeOfflineSource(raw: unknown): 'audius' | 'archive' | 'local' {
+  if (raw === 'archive' || raw === 'local') return raw;
+  return 'audius';
+}
+
+function mapOfflineIndexSnap(snap: QuerySnapshot): CloudOfflineIndexItem[] {
+  return snap.docs
+    .map((d) => {
+      const data = d.data();
+      const source = normalizeOfflineSource(data.source);
+      const id = String(data.trackId || '');
+      const isLocal = source === 'local';
+      const savedAt = data.savedAt?.toDate
+        ? data.savedAt.toDate().toISOString()
+        : new Date().toISOString();
+      const track: MusicTrack = {
+        id,
+        source,
+        title: String(data.title || 'Sem título'),
+        artist: String(data.artist || (isLocal ? 'Arquivo Local' : 'Artista Independente')),
+        album: String(data.album || (isLocal ? 'Biblioteca Local' : '')),
+        genre: String(data.genre || (isLocal ? 'Importada' : 'Geral')),
+        year: typeof data.year === 'number' ? data.year : null,
+        duration: Number(data.duration || 0),
+        bitrateLabel: String(data.bitrateLabel || (isLocal ? 'MP3 Local' : 'MP3 320 kbps')),
+        artworkUrl:
+          typeof data.artworkUrl === 'string' && data.artworkUrl
+            ? data.artworkUrl
+            : isLocal
+              ? null
+              : `/api/artwork/${source}/${encodeURIComponent(id)}`,
+        streamUrl: isLocal ? '' : `/api/stream/${source}/${encodeURIComponent(id)}`,
+        downloadUrl: isLocal ? '' : `/api/download/track/${source}/${encodeURIComponent(id)}`,
+        archiveFile: typeof data.archiveFile === 'string' ? data.archiveFile : undefined,
+        isOriginal: true,
+      };
+      return {
+        docId: d.id,
+        key: track.archiveFile ? `${source}:${id}:${track.archiveFile}` : `${source}:${id}`,
+        track,
+        isImported: Boolean(data.isImported),
+        sizeBytes: Math.max(0, Math.min(83886080, Math.round(Number(data.sizeBytes || 0)))),
+        savedAt,
+      };
+    })
+    .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+}
+
+export function subscribeCloudOfflineIndex(
+  uid: string,
+  onData: (result: CloudSnapshotResult<CloudOfflineIndexItem[]>) => void,
+  onError?: CloudErrorCallback
+): Unsubscribe {
+  const path = `users/${uid}/offlineIndex`;
+  const q = query(collection(db, path), where('ownerId', '==', uid), limit(150));
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      onData({ data: mapOfflineIndexSnap(snap), meta: extractMeta(snap) });
+    },
+    (err) => {
+      onError?.(err);
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  );
+}
+
+export async function upsertCloudOfflineEntry(
+  uid: string,
+  track: MusicTrack,
+  sizeBytes: number,
+  isImported: boolean
+): Promise<void> {
+  if (track.source !== 'audius' && track.source !== 'archive' && track.source !== 'local') return;
+  const source = normalizeOfflineSource(track.source);
+  const docId = toSafeDocId(`${source}_${track.id}`);
+  const path = `users/${uid}/offlineIndex/${docId}`;
+  const payload: Record<string, unknown> = {
+    ownerId: uid,
+    trackId: String(track.id).slice(0, 120),
+    source,
+    title: String(track.title || 'Sem título').slice(0, 180),
+    artist: String(track.artist || (source === 'local' ? 'Arquivo Local' : 'Artista Independente')).slice(0, 120),
+    album: String(track.album || '').slice(0, 180),
+    genre: String(track.genre || (source === 'local' ? 'Importada' : 'Geral')).slice(0, 80),
+    duration: Math.max(0, Math.min(7200, Math.round(track.duration || 0))),
+    bitrateLabel: String(track.bitrateLabel || (source === 'local' ? 'MP3 Local' : 'MP3 320 kbps')).slice(0, 40),
+    isImported: Boolean(isImported),
+    sizeBytes: Math.max(0, Math.min(83886080, Math.round(sizeBytes || 0))),
+    savedAt: serverTimestamp(),
+  };
+  if (typeof track.year === 'number' && track.year >= 1900 && track.year <= 2030) {
+    payload.year = Math.round(track.year);
+  }
+  if (
+    track.artworkUrl &&
+    !track.artworkUrl.startsWith('blob:') &&
+    !track.artworkUrl.startsWith('data:')
+  ) {
+    payload.artworkUrl = String(track.artworkUrl).slice(0, 300);
+  }
+  if (track.archiveFile) payload.archiveFile = String(track.archiveFile).slice(0, 240);
+
+  try {
+    await setDoc(doc(db, `users/${uid}/offlineIndex`, docId), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+function offlineKeyToDocId(key: string): string | null {
+  const firstColon = key.indexOf(':');
+  if (firstColon === -1) return null;
+  const src = key.slice(0, firstColon);
+  const rest = key.slice(firstColon + 1);
+  const secondColon = rest.indexOf(':');
+  const trackId = secondColon === -1 ? rest : rest.slice(0, secondColon);
+  if (!trackId) return null;
+  return toSafeDocId(`${src}_${trackId}`);
+}
+
+export async function deleteCloudOfflineEntry(uid: string, keyOrTrack: string | Pick<MusicTrack, 'source' | 'id'>): Promise<void> {
+  const docId =
+    typeof keyOrTrack === 'string'
+      ? offlineKeyToDocId(keyOrTrack)
+      : toSafeDocId(`${keyOrTrack.source}_${keyOrTrack.id}`);
+  if (!docId) return;
+  const path = `users/${uid}/offlineIndex/${docId}`;
+  try {
+    await deleteDoc(doc(db, `users/${uid}/offlineIndex`, docId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteCloudOfflineEntriesBatch(uid: string, keys: string[]): Promise<void> {
+  const docIds = keys
+    .map(offlineKeyToDocId)
+    .filter((id): id is string => Boolean(id))
+    .slice(0, 150);
+  if (docIds.length === 0) return;
+  const path = `users/${uid}/offlineIndex`;
+  try {
+    const batch = writeBatch(db);
+    for (const docId of docIds) {
+      batch.delete(doc(db, path, docId));
+    }
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
