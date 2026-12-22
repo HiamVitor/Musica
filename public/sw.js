@@ -1,12 +1,12 @@
-const CACHE_NAME = 'acervo-sonoro-shell-v3';
+const CACHE_NAME = 'acervo-sonoro-shell-v4';
 const SHELL_ASSETS = [
-  '/',
-  '/index.html',
-  '/manifest.webmanifest',
-  '/icon.svg',
-  '/pwa-192x192.png',
-  '/pwa-512x512.png',
-  '/apple-touch-icon.png',
+  './',
+  './index.html',
+  './manifest.webmanifest',
+  './icon.svg',
+  './pwa-192x192.png',
+  './pwa-512x512.png',
+  './apple-touch-icon.png',
 ];
 
 self.addEventListener('install', (event) => {
@@ -34,15 +34,22 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
+  const scopeUrl = new URL(self.registration.scope);
+  const relPath = url.pathname.startsWith(scopeUrl.pathname)
+    ? url.pathname.slice(scopeUrl.pathname.length)
+    : url.pathname.replace(/^\//, '');
+
   // Never cache streaming/download/live API endpoints or Vite dev internals
   if (
-    url.pathname.startsWith('/api/') ||
-    url.pathname.startsWith('/@') ||
-    url.pathname.startsWith('/node_modules/') ||
-    url.pathname.startsWith('/src/')
+    relPath.startsWith('api/') ||
+    relPath.startsWith('@') ||
+    relPath.startsWith('node_modules/') ||
+    relPath.startsWith('src/')
   ) {
     return;
   }
+
+  const indexKey = new URL('index.html', self.registration.scope).href;
 
   // Navigation requests: network-first, fallback to cached shell for offline boot
   if (request.mode === 'navigate') {
@@ -51,11 +58,11 @@ self.addEventListener('fetch', (event) => {
         .then((res) => {
           if (res.ok) {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then((c) => c.put('/index.html', copy));
+            caches.open(CACHE_NAME).then((c) => c.put(indexKey, copy));
           }
           return res;
         })
-        .catch(() => caches.match('/index.html'))
+        .catch(() => caches.match(indexKey))
     );
     return;
   }
@@ -66,7 +73,7 @@ self.addEventListener('fetch', (event) => {
     url.pathname.endsWith('.mjs') ||
     url.pathname.endsWith('.css') ||
     url.pathname.endsWith('.webmanifest') ||
-    url.pathname.startsWith('/assets/')
+    relPath.startsWith('assets/')
   ) {
     event.respondWith(
       fetch(request)

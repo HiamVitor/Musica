@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import heroStudioVinylImg from './assets/images/hero_studio_vinyl_1797815321481.jpg';
 import {
   CheckSquare,
   Clock,
@@ -126,7 +127,7 @@ import {
 const PLAYLISTS_STORAGE_KEY = 'acervo_sonoro_playlists_v1';
 const FAVORITES_STORAGE_KEY = 'acervo_sonoro_favorites_v1';
 const HISTORY_STORAGE_KEY = 'acervo_sonoro_history_v1';
-const HERO_IMAGE = '/src/assets/images/hero_studio_vinyl_1797815321481.jpg';
+const HERO_IMAGE = heroStudioVinylImg;
 
 const DECADE_OPTIONS = [
   { id: 'all', label: 'Todos os períodos' },
