@@ -82,6 +82,147 @@ export async function requestYouTubeAccessToken(
   return { user: result.user, accessToken: credential.accessToken };
 }
 
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+
+export interface FirebaseAuthErrorInfo {
+  code: string;
+  title: string;
+  message: string;
+  domain?: string;
+  isUnauthorizedDomain: boolean;
+  isPopupClosed: boolean;
+  isPopupBlocked: boolean;
+  isNetworkError: boolean;
+}
+
+export function getFirebaseAuthErrorInfo(err: unknown): FirebaseAuthErrorInfo {
+  const rawCode = (err as { code?: string })?.code;
+  const rawMsg = err instanceof Error ? err.message : String(err ?? '');
+  const code =
+    rawCode ||
+    (rawMsg.includes('auth/unauthorized-domain')
+      ? 'auth/unauthorized-domain'
+      : rawMsg.includes('auth/popup-blocked')
+        ? 'auth/popup-blocked'
+        : rawMsg.includes('auth/popup-closed-by-user')
+          ? 'auth/popup-closed-by-user'
+          : rawMsg.includes('auth/cancelled-popup-request')
+            ? 'auth/cancelled-popup-request'
+            : rawMsg.includes('auth/network-request-failed')
+              ? 'auth/network-request-failed'
+              : 'unknown');
+
+  const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+  const isInsideIframe = (() => {
+    try {
+      return typeof window !== 'undefined' && window.self !== window.top;
+    } catch {
+      return true;
+    }
+  })();
+
+  if (code === 'auth/unauthorized-domain') {
+    return {
+      code,
+      title: 'Domínio ainda não autorizado',
+      message: `O endereço "${currentHost || 'atual'}" precisa estar na lista de Domínios autorizados do Firebase (projeto ${FIREBASE_PROJECT_ID} → Authentication → Settings → Authorized domains) para permitir o login com Google e a conexão com o YouTube.`,
+      domain: currentHost || undefined,
+      isUnauthorizedDomain: true,
+      isPopupClosed: false,
+      isPopupBlocked: false,
+      isNetworkError: false,
+    };
+  }
+
+  if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+    return {
+      code,
+      title: isInsideIframe ? 'Pop-up bloqueado na pré-visualização' : 'Pop-up bloqueado pelo navegador',
+      message: isInsideIframe
+        ? 'Seu navegador bloqueou a janela de login dentro da pré-visualização. Permita pop-ups ou abra o app diretamente em uma nova aba.'
+        : 'Seu navegador bloqueou a janela de login do Google. Permita pop-ups para este site e tente novamente.',
+      isUnauthorizedDomain: false,
+      isPopupClosed: false,
+      isPopupBlocked: true,
+      isNetworkError: false,
+    };
+  }
+
+  if (code === 'auth/popup-closed-by-user') {
+    return {
+      code,
+      title: 'Janela fechada',
+      message: 'Janela de login fechada antes de concluir.',
+      isUnauthorizedDomain: false,
+      isPopupClosed: true,
+      isPopupBlocked: false,
+      isNetworkError: false,
+    };
+  }
+
+  if (code === 'auth/cancelled-popup-request') {
+    return {
+      code,
+      title: 'Login em andamento',
+      message: 'Aguarde a janela de login já aberta.',
+      isUnauthorizedDomain: false,
+      isPopupClosed: true,
+      isPopupBlocked: false,
+      isNetworkError: false,
+    };
+  }
+
+  if (code === 'auth/operation-not-allowed') {
+    return {
+      code,
+      title: 'Login com Google desativado',
+      message:
+        'Ative o provedor Google em Firebase Console → Authentication → Sign-in method para liberar o login.',
+      isUnauthorizedDomain: false,
+      isPopupClosed: false,
+      isPopupBlocked: false,
+      isNetworkError: false,
+    };
+  }
+
+  if (code === 'auth/network-request-failed') {
+    return {
+      code,
+      title: 'Sem conexão',
+      message: 'Sem conexão para falar com o Google. Verifique sua internet e tente novamente.',
+      isUnauthorizedDomain: false,
+      isPopupClosed: false,
+      isPopupBlocked: false,
+      isNetworkError: true,
+    };
+  }
+
+  if (code === 'auth/web-storage-unsupported') {
+    return {
+      code,
+      title: 'Armazenamento bloqueado no navegador',
+      message:
+        'Desative o bloqueio de cookies de terceiros ou saia do modo anônimo para conseguir entrar com sua conta Google.',
+      isUnauthorizedDomain: false,
+      isPopupClosed: false,
+      isPopupBlocked: false,
+      isNetworkError: false,
+    };
+  }
+
+  return {
+    code,
+    title: 'Erro ao conectar com Google',
+    message: isInsideIframe
+      ? 'Não foi possível abrir o login aqui dentro. Tente permitir pop-ups ou abrir o app diretamente no navegador.'
+      : 'Não foi possível concluir a conexão com o Google agora. Tente novamente em instantes.',
+    isUnauthorizedDomain: false,
+    isPopupClosed: false,
+    isPopupBlocked: false,
+    isNetworkError: false,
+  };
+}
+
 export async function flushCloudSync(timeoutMs = 8000): Promise<'synced' | 'offline'> {
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     return 'offline';

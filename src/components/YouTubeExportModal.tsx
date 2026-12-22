@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  Copy,
   ExternalLink,
   Heart,
   ListMusic,
@@ -16,6 +17,7 @@ import {
 import {
   clearYouTubeToken,
   getCachedYouTubeToken,
+  getFirebaseAuthErrorInfo,
   requestYouTubeAccessToken,
 } from '../firebase/config.ts';
 import type { MusicTrack } from '../types.ts';
@@ -123,6 +125,8 @@ export function YouTubeExportModal({
 
   const [stage, setStage] = useState<ExportStage>('configure');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [unauthorizedDomain, setUnauthorizedDomain] = useState<string | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState(false);
   const [progress, setProgress] = useState<ItemProgress[]>([]);
   const [targetPlaylist, setTargetPlaylist] = useState<YouTubePlaylistSummary | null>(null);
   const [playlistCreated, setPlaylistCreated] = useState(false);
@@ -134,6 +138,7 @@ export function YouTubeExportModal({
     cancelRef.current = false;
     setStage('configure');
     setErrorMsg(null);
+    setUnauthorizedDomain(null);
     setProgress([]);
     setTargetPlaylist(null);
     setPlaylistCreated(false);
@@ -171,14 +176,21 @@ export function YouTubeExportModal({
   const handleConnectGoogle = async (forceConsent = false) => {
     setConnecting(true);
     setErrorMsg(null);
+    setUnauthorizedDomain(null);
     try {
       const { user, accessToken } = await requestYouTubeAccessToken(forceConsent);
       setToken(accessToken);
       setAccountEmail(user.email || user.displayName || null);
     } catch (err) {
-      console.error('YouTube OAuth error:', err);
+      const info = getFirebaseAuthErrorInfo(err);
+      console.error('YouTube OAuth error:', info.code, err);
+      if (info.isUnauthorizedDomain) {
+        setUnauthorizedDomain(info.domain || window.location.hostname || null);
+      }
       setErrorMsg(
-        'Não foi possível conectar ao YouTube. Permita pop-ups no navegador e aceite a permissão solicitada.'
+        info.code === 'unknown'
+          ? 'Não foi possível conectar ao YouTube. Permita pop-ups no navegador e aceite a permissão solicitada.'
+          : info.message
       );
     } finally {
       setConnecting(false);
@@ -395,8 +407,40 @@ export function YouTubeExportModal({
           {errorMsg && (
             <div className="flex items-start gap-2.5 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-200">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
-              <div className="space-y-1">
+              <div className="min-w-0 flex-1 space-y-2">
                 <p>{errorMsg}</p>
+                {unauthorizedDomain && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.12] bg-[#050505] px-2.5 py-1.5">
+                    <span className="truncate font-mono text-[11px] text-[#60A5FA]">
+                      {unauthorizedDomain}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard
+                          ?.writeText(unauthorizedDomain)
+                          .then(() => {
+                            setCopiedDomain(true);
+                            setTimeout(() => setCopiedDomain(false), 2000);
+                          })
+                          .catch(() => {});
+                      }}
+                      className="flex shrink-0 items-center gap-1 rounded bg-white/[0.1] px-2 py-1 text-[10px] font-medium text-white hover:bg-[#2563EB]"
+                    >
+                      {copiedDomain ? (
+                        <>
+                          <Check className="h-3 w-3" />
+                          Copiado
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          Copiar
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
                 {token && stage === 'configure' && (
                   <button
                     type="button"

@@ -82,6 +82,7 @@ import {
   clearYouTubeToken,
   flushCloudSync,
   getCachedYouTubeToken,
+  getFirebaseAuthErrorInfo,
   googleProvider,
   requestYouTubeAccessToken,
 } from './firebase/config.ts';
@@ -273,6 +274,7 @@ export default function App() {
   const [ytResults, setYtResults] = useState<MusicTrack[]>([]);
   const [ytLoading, setYtLoading] = useState(false);
   const [ytError, setYtError] = useState<string | null>(null);
+  const [ytUnauthorizedDomain, setYtUnauthorizedDomain] = useState<string | null>(null);
   const [ytNeedsAuth, setYtNeedsAuth] = useState(false);
 
   // Dedicated Artist MP3 search state (Audius profiles + Internet Archive multi-track albums)
@@ -545,9 +547,17 @@ export default function App() {
         }
       })
       .catch((err) => {
-        const code = (err as { code?: string })?.code || '';
-        if (code && code !== 'auth/no-auth-event') {
-          console.error('Firebase redirect sign-in error:', code, err);
+        const info = getFirebaseAuthErrorInfo(err);
+        if (info.code && info.code !== 'auth/no-auth-event') {
+          console.error('Firebase redirect sign-in error:', info.code, err);
+          if (info.isUnauthorizedDomain) {
+            setAuthErrorModal({
+              code: info.code,
+              title: info.title,
+              message: info.message,
+              domain: info.domain,
+            });
+          }
         }
       });
 
@@ -853,69 +863,43 @@ export default function App() {
       await signInWithPopup(auth, googleProvider);
       showToast('Conta conectada! Sincronizando com seus outros dispositivos...');
     } catch (err) {
-      const code = (err as { code?: string })?.code || 'unknown';
-      console.error('Google Sign-In error:', code, err);
+      const info = getFirebaseAuthErrorInfo(err);
+      console.error('Google Sign-In error:', info.code, err);
 
-      if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+      if (info.isPopupBlocked) {
         if (!isInsideIframe) {
           showToast('Abrindo login em tela cheia...');
           try {
             await signInWithRedirect(auth, googleProvider);
             return;
           } catch (redirectErr) {
-            const rCode = (redirectErr as { code?: string })?.code || 'unknown';
-            console.error('Redirect Sign-In fallback error:', rCode, redirectErr);
+            const rInfo = getFirebaseAuthErrorInfo(redirectErr);
+            console.error('Redirect Sign-In fallback error:', rInfo.code, redirectErr);
             setAuthErrorModal({
-              code: rCode,
-              title: 'Não foi possível concluir o login',
-              message:
-                'O navegador bloqueou a janela de login do Google. Permita pop-ups para este site e tente novamente.',
+              code: rInfo.code,
+              title: rInfo.isUnauthorizedDomain
+                ? rInfo.title
+                : 'Não foi possível concluir o login',
+              message: rInfo.message,
+              domain: rInfo.domain,
             });
           }
         } else {
           setAuthErrorModal({
-            code,
-            title: 'Pop-up bloqueado na pré-visualização',
-            message:
-              'Seu navegador bloqueou a janela de login dentro da pré-visualização. Permita pop-ups ou abra o app diretamente em uma nova aba para entrar com Google.',
+            code: info.code,
+            title: info.title,
+            message: info.message,
           });
         }
-      } else if (code === 'auth/unauthorized-domain') {
-        setAuthErrorModal({
-          code,
-          title: 'Domínio ainda não autorizado',
-          message:
-            'Este endereço precisa estar na lista de Domínios autorizados do Firebase (Authentication → Settings → Authorized domains) para permitir o login com Google.',
-          domain: currentHost,
-        });
-      } else if (code === 'auth/operation-not-allowed') {
-        setAuthErrorModal({
-          code,
-          title: 'Login com Google desativado',
-          message:
-            'Ative o provedor Google em Firebase Console → Authentication → Sign-in method para liberar o login.',
-        });
-      } else if (code === 'auth/network-request-failed') {
-        showToast('Sem conexão para entrar com Google. Verifique sua internet e tente novamente.');
-      } else if (code === 'auth/popup-closed-by-user') {
-        showToast('Janela de login fechada antes de concluir.');
-      } else if (code === 'auth/cancelled-popup-request') {
-        showToast('Aguarde a janela de login já aberta.');
-      } else if (code === 'auth/web-storage-unsupported') {
-        setAuthErrorModal({
-          code,
-          title: 'Armazenamento bloqueado no navegador',
-          message:
-            'Desative o bloqueio de cookies de terceiros ou saia do modo anônimo para conseguir entrar com sua conta Google.',
-        });
+      } else if (info.isNetworkError || info.isPopupClosed) {
+        showToast(info.message);
       } else {
         setAuthErrorModal({
-          code,
-          title: 'Erro ao entrar com Google',
-          message: isInsideIframe
-            ? 'Não foi possível abrir o login aqui dentro. Tente permitir pop-ups ou abrir o app diretamente no navegador.'
-            : 'Não foi possível concluir o login agora. Você também pode tentar pelo modo de redirecionamento.',
-          canRetryRedirect: !isInsideIframe,
+          code: info.code,
+          title: info.title,
+          message: info.message,
+          domain: info.domain,
+          canRetryRedirect: !info.isUnauthorizedDomain && !isInsideIframe && info.code === 'unknown',
         });
       }
     } finally {
@@ -1096,6 +1080,7 @@ export default function App() {
     if (!trimmed) return;
     setYtLoading(true);
     setYtError(null);
+    setYtUnauthorizedDomain(null);
     setYtNeedsAuth(false);
     setYtQuery(trimmed);
 
@@ -1149,6 +1134,7 @@ export default function App() {
   const handleConnectYouTubeSearch = useCallback(async () => {
     setYtLoading(true);
     setYtError(null);
+    setYtUnauthorizedDomain(null);
     try {
       const { accessToken } = await requestYouTubeAccessToken(false);
       const queryToRun = (ytQuery || 'Djavan oficial').trim();
@@ -1156,13 +1142,38 @@ export default function App() {
       const tracksFound = await searchYouTubeViaOAuth(queryToRun, accessToken, 20);
       setYtResults(tracksFound);
     } catch (err) {
+      const info = getFirebaseAuthErrorInfo(err);
+      if (info.isPopupClosed) {
+        setYtNeedsAuth(true);
+        showToast(info.message);
+        return;
+      }
+      if (info.isUnauthorizedDomain) {
+        setYtNeedsAuth(true);
+        setYtUnauthorizedDomain(info.domain || window.location.hostname || null);
+        setYtError(info.message);
+        setAuthErrorModal({
+          code: info.code,
+          title: info.title,
+          message: info.message,
+          domain: info.domain,
+        });
+        return;
+      }
+      if (info.code !== 'unknown') {
+        setYtNeedsAuth(true);
+        setYtError(info.message);
+        return;
+      }
       setYtError(
-        err instanceof Error ? err.message : 'Não foi possível autorizar a busca no YouTube.'
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível autorizar a busca no YouTube.'
       );
     } finally {
       setYtLoading(false);
     }
-  }, [ytQuery]);
+  }, [ytQuery, showToast]);
 
   // Load initial curated original YouTube tracks when opening the YouTube tab for the first time
   useEffect(() => {
@@ -3124,15 +3135,53 @@ export default function App() {
                 )}
 
                 {!ytLoading && ytError && (
-                  <div className="rounded-xl border border-red-500/25 bg-red-500/10 px-6 py-10 text-center space-y-3">
-                    <p className="text-sm font-medium text-red-200">{ytError}</p>
-                    <button
-                      type="button"
-                      onClick={() => runYouTubeSearch(ytQuery || 'Djavan oficial')}
-                      className="rounded-lg bg-white/[0.1] px-4 py-2 text-xs font-medium text-white hover:bg-white/[0.18]"
-                    >
-                      Tentar novamente
-                    </button>
+                  <div className="rounded-xl border border-red-500/25 bg-red-500/10 px-6 py-8 text-center space-y-3">
+                    <p className="mx-auto max-w-lg text-sm font-medium text-red-200">{ytError}</p>
+                    {ytUnauthorizedDomain && (
+                      <div className="mx-auto flex max-w-sm items-center justify-between gap-2 rounded-xl border border-white/[0.12] bg-[#050505] px-3 py-2">
+                        <span className="truncate font-mono text-xs text-[#60A5FA]">
+                          {ytUnauthorizedDomain}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard
+                              ?.writeText(ytUnauthorizedDomain)
+                              .then(() => {
+                                setCopiedDomain(true);
+                                setTimeout(() => setCopiedDomain(false), 2000);
+                              })
+                              .catch(() => {});
+                          }}
+                          className="flex shrink-0 items-center gap-1 rounded-md bg-white/[0.1] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#2563EB]"
+                        >
+                          {copiedDomain ? (
+                            <>
+                              <Check className="h-3 w-3" />
+                              Copiado
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              Copiar domínio
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          ytNeedsAuth
+                            ? handleConnectYouTubeSearch()
+                            : runYouTubeSearch(ytQuery || 'Djavan oficial')
+                        }
+                        className="rounded-lg bg-white/[0.1] px-4 py-2 text-xs font-medium text-white hover:bg-white/[0.18]"
+                      >
+                        Tentar novamente
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -4907,32 +4956,39 @@ export default function App() {
             <p className="text-xs leading-relaxed text-[#D1D5DB]">{authErrorModal.message}</p>
 
             {authErrorModal.domain && (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.1] bg-[#050505] px-3 py-2.5">
-                <span className="truncate font-mono text-xs text-[#60A5FA]">
-                  {authErrorModal.domain}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(authErrorModal.domain || '').then(() => {
-                      setCopiedDomain(true);
-                      setTimeout(() => setCopiedDomain(false), 2000);
-                    }).catch(() => {});
-                  }}
-                  className="flex shrink-0 items-center gap-1 rounded-md bg-white/[0.08] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#2563EB]"
-                >
-                  {copiedDomain ? (
-                    <>
-                      <Check className="h-3 w-3" />
-                      Copiado
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-3 w-3" />
-                      Copiar
-                    </>
-                  )}
-                </button>
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.1] bg-[#050505] px-3 py-2.5">
+                  <span className="truncate font-mono text-xs text-[#60A5FA]">
+                    {authErrorModal.domain}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(authErrorModal.domain || '').then(() => {
+                        setCopiedDomain(true);
+                        setTimeout(() => setCopiedDomain(false), 2000);
+                      }).catch(() => {});
+                    }}
+                    className="flex shrink-0 items-center gap-1 rounded-md bg-white/[0.08] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#2563EB]"
+                  >
+                    {copiedDomain ? (
+                      <>
+                        <Check className="h-3 w-3" />
+                        Copiado
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" />
+                        Copiar
+                      </>
+                    )}
+                  </button>
+                </div>
+                <ol className="list-decimal list-inside space-y-1 text-[11px] leading-relaxed text-[#9CA3AF]">
+                  <li>Abra o Firebase Console do projeto.</li>
+                  <li>Vá em Authentication → Settings → Authorized domains.</li>
+                  <li>Clique em Add domain, cole o endereço acima e salve.</li>
+                </ol>
               </div>
             )}
 
