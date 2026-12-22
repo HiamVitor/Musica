@@ -155,7 +155,7 @@ export function TrackDetailModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
       <div
         className="absolute inset-0 bg-black/75 backdrop-blur-xs"
         onClick={() => !busy && onClose()}
@@ -165,9 +165,9 @@ export function TrackDetailModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="detail-modal-title"
-        className="relative flex max-h-[90vh] w-full max-w-2xl flex-col rounded-xl border border-white/[0.1] bg-[#11141C] shadow-2xl overflow-hidden"
+        className="relative flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-white/[0.1] bg-[#11141C] shadow-2xl sm:max-h-[90vh] sm:rounded-xl"
       >
-        <div className="flex items-start justify-between gap-4 border-b border-white/[0.08] px-6 py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] px-4 py-3.5 sm:gap-4 sm:px-6 sm:py-4">
           <div>
             <h2 id="detail-modal-title" className="font-display text-lg font-semibold text-[#FFFFFF]">
               Detalhes e editor de metadados MP3
@@ -187,10 +187,10 @@ export function TrackDetailModal({
           </button>
         </div>
 
-        <form onSubmit={handleDownloadCustom} className="flex-1 overflow-y-auto p-6">
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-[200px_1fr]">
+        <form onSubmit={handleDownloadCustom} className="flex-1 overflow-y-auto px-4 py-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-6">
+          <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-[200px_1fr]">
             {/* Cover preview & custom upload */}
-            <div className="space-y-3">
+            <div className="mx-auto w-full max-w-[168px] space-y-2.5 md:mx-0 md:max-w-none md:space-y-3">
               <div className="aspect-square w-full overflow-hidden rounded-xl border border-white/[0.08] bg-[#0B0D12]">
                 {customCoverDataUrl ? (
                   <img

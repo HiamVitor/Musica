@@ -474,7 +474,9 @@ export function Sidebar({
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <aside className="relative h-full w-72 max-w-[85vw]">{sidebarBody}</aside>
+          <aside className="relative h-[100dvh] w-72 max-w-[85vw] bg-[#0B0D12] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+            {sidebarBody}
+          </aside>
         </div>
       )}
     </>

@@ -268,7 +268,7 @@ export function DownloadModal({
       : 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
       <div
         className="absolute inset-0 bg-black/75 backdrop-blur-xs"
         onClick={() => !busy && onClose()}
@@ -278,9 +278,9 @@ export function DownloadModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="download-modal-title"
-        className="relative flex max-h-[90vh] w-full max-w-xl flex-col rounded-xl border border-white/[0.1] bg-[#11141C] shadow-2xl"
+        className="relative flex max-h-[92dvh] w-full max-w-xl flex-col rounded-t-2xl border border-white/[0.1] bg-[#11141C] shadow-2xl sm:max-h-[90vh] sm:rounded-xl"
       >
-        <div className="flex items-start justify-between gap-4 border-b border-white/[0.08] px-6 py-5">
+        <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] px-4 py-3.5 sm:gap-4 sm:px-6 sm:py-5">
           <div>
             <h2 id="download-modal-title" className="font-display text-lg font-semibold text-[#FFFFFF]">
               Baixar lote em MP3 organizado
@@ -306,7 +306,7 @@ export function DownloadModal({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4 sm:px-6 sm:py-5 sm:space-y-5">
           {isTruncated && (
             <p className="rounded-lg border border-[#3B82F6]/35 bg-[#2563EB]/15 px-3.5 py-2.5 text-xs text-[#BFDBFE]">
               Para manter a estabilidade do download, serão incluídas as primeiras 35 faixas neste arquivo ZIP.
@@ -459,7 +459,7 @@ export function DownloadModal({
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2.5 border-t border-white/[0.08] px-6 py-4">
+        <div className="flex items-center justify-end gap-2 border-t border-white/[0.08] px-4 pt-3 pb-[max(0.9rem,env(safe-area-inset-bottom))] sm:gap-2.5 sm:px-6 sm:py-4">
           {busy ? (
             <button
               type="button"

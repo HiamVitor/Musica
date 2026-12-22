@@ -67,7 +67,7 @@ export function TrackRow({
   return (
     <div
       onClick={() => onPlayToggle(track)}
-      className={`group flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 transition-colors duration-150 ${
+      className={`group flex cursor-pointer items-center gap-2 rounded-lg px-2 py-2 transition-colors duration-150 sm:gap-3 sm:px-3 sm:py-2.5 ${
         selected
           ? 'bg-[#2563EB]/15 ring-1 ring-[#3B82F6]/45'
           : isCurrent

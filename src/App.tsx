@@ -1125,18 +1125,23 @@ export default function App() {
       const data = await res.json();
       setYtResults(Array.isArray(data?.tracks) ? data.tracks : []);
     } catch (err) {
-      setYtError(err instanceof Error ? err.message : 'Erro ao conectar ao YouTube.');
+      const msg = err instanceof Error ? err.message : 'Erro ao conectar ao YouTube.';
+      if (/expirada|não concedida/i.test(msg)) {
+        clearYouTubeToken();
+        setYtNeedsAuth(true);
+      }
+      setYtError(msg);
     } finally {
       setYtLoading(false);
     }
   }, []);
 
-  const handleConnectYouTubeSearch = useCallback(async () => {
+  const handleConnectYouTubeSearch = useCallback(async (forceConsent = false) => {
     setYtLoading(true);
     setYtError(null);
     setYtUnauthorizedDomain(null);
     try {
-      const { accessToken } = await requestYouTubeAccessToken(false);
+      const { accessToken } = await requestYouTubeAccessToken(forceConsent);
       const queryToRun = (ytQuery || 'Djavan oficial').trim();
       setYtNeedsAuth(false);
       const tracksFound = await searchYouTubeViaOAuth(queryToRun, accessToken, 20);
@@ -1165,11 +1170,15 @@ export default function App() {
         setYtError(info.message);
         return;
       }
-      setYtError(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'Não foi possível autorizar a busca no YouTube.'
-      );
+          : 'Não foi possível autorizar a busca no YouTube.';
+      if (/expirada|não concedida/i.test(msg)) {
+        clearYouTubeToken();
+        setYtNeedsAuth(true);
+      }
+      setYtError(msg);
     } finally {
       setYtLoading(false);
     }
@@ -2718,7 +2727,7 @@ export default function App() {
     tracks.length > 0 && tracks.every((t) => selectedMap.has(trackKey(t)));
 
   return (
-    <div className="min-h-screen bg-[#050505] text-[#FFFFFF]">
+    <div className="min-h-[100dvh] bg-[#050505] text-[#FFFFFF]">
       <Sidebar
         activeSection={activeSection}
         activePlaylistId={activePlaylistId}
@@ -2764,7 +2773,7 @@ export default function App() {
         onSignOut={handleSignOut}
       />
 
-      <div className="flex min-h-screen flex-col lg:pl-64">
+      <div className="flex min-h-[100dvh] flex-col lg:pl-64">
         {/* Top Bar */}
         <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2.5 border-b border-white/[0.08] bg-[#050505]/92 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-lg sm:px-6 lg:h-16 lg:gap-4 lg:px-8">
           <div className="flex flex-1 items-center gap-2.5 min-w-0">
@@ -2970,11 +2979,11 @@ export default function App() {
             {/* YOUTUBE SEARCH VIEW */}
             {activeSection === 'youtube' && (
               <section className="space-y-6">
-                <div className="flex flex-col gap-4 rounded-2xl border border-white/[0.08] bg-[#11141C] p-6">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-col gap-3.5 rounded-2xl border border-white/[0.08] bg-[#11141C] p-4 sm:gap-4 sm:p-6">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                     <div className="min-w-0 flex-1">
-                      <h1 className="flex items-center gap-2.5 font-display text-2xl font-bold text-[#FFFFFF] sm:text-3xl">
-                        <Youtube className="h-7 w-7 text-[#60A5FA]" />
+                      <h1 className="flex items-center gap-2 font-display text-xl font-bold text-[#FFFFFF] sm:gap-2.5 sm:text-3xl">
+                        <Youtube className="h-5 w-5 shrink-0 text-[#60A5FA] sm:h-7 sm:w-7" />
                         Buscar no YouTube
                       </h1>
                       <p className="mt-1 text-xs leading-relaxed text-[#9CA3AF]">
@@ -2995,7 +3004,7 @@ export default function App() {
                           initialTab: ytResults.length > 0 ? 'tracks' : 'paste',
                         })
                       }
-                      className="flex items-center gap-2 rounded-lg border border-[#3B82F6]/40 bg-[#2563EB]/12 px-4 py-2 text-xs font-semibold text-[#60A5FA] hover:bg-[#2563EB]/20 whitespace-nowrap shrink-0"
+                      className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#3B82F6]/40 bg-[#2563EB]/12 px-4 py-2 text-xs font-semibold text-[#60A5FA] hover:bg-[#2563EB]/20 whitespace-nowrap shrink-0 sm:w-auto"
                     >
                       <Youtube className="h-4 w-4" />
                       Salvar em playlist no YouTube
@@ -3014,7 +3023,7 @@ export default function App() {
                       value={ytQuery}
                       onChange={(e) => setYtQuery(e.target.value)}
                       placeholder="Digite artista ou música (ex: Legião Urbana, Djavan, Coldplay...)"
-                      className="flex-1 rounded-lg border border-white/[0.1] bg-[#050505] px-4 py-2.5 text-sm text-[#FFFFFF] placeholder-[#6B7280] focus:border-[#3B82F6] focus:outline-none"
+                      className="flex-1 rounded-lg border border-white/[0.1] bg-[#050505] px-3.5 py-2.5 text-[15px] text-[#FFFFFF] placeholder-[#6B7280] focus:border-[#3B82F6] focus:outline-none sm:px-4 sm:text-sm"
                     />
                     <button
                       type="submit"
@@ -3026,7 +3035,7 @@ export default function App() {
                     </button>
                   </form>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5 sm:flex-wrap sm:overflow-visible">
                     {[
                       'Dadá Boladão oficial',
                       'Djavan oficial',
@@ -3099,7 +3108,7 @@ export default function App() {
                 </div>
 
                 {ytLoading && (
-                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+                  <div className="grid grid-cols-2 gap-2.5 sm:gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
                     {Array.from({ length: 10 }).map((_, i) => (
                       <div
                         key={i}
@@ -3125,7 +3134,7 @@ export default function App() {
                     </p>
                     <button
                       type="button"
-                      onClick={handleConnectYouTubeSearch}
+                      onClick={() => handleConnectYouTubeSearch(false)}
                       className="inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
                     >
                       <Youtube className="h-4 w-4" />
@@ -3174,7 +3183,9 @@ export default function App() {
                         type="button"
                         onClick={() =>
                           ytNeedsAuth
-                            ? handleConnectYouTubeSearch()
+                            ? handleConnectYouTubeSearch(
+                                Boolean(ytError && /expirada|não concedida/i.test(ytError))
+                              )
                             : runYouTubeSearch(ytQuery || 'Djavan oficial')
                         }
                         className="rounded-lg bg-white/[0.1] px-4 py-2 text-xs font-medium text-white hover:bg-white/[0.18]"
@@ -3213,7 +3224,7 @@ export default function App() {
                         </p>
                       </div>
                     ) : (
-                      <section className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+                      <section className="grid grid-cols-2 gap-2.5 sm:gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
                         {filteredYtResults.map((track) => (
                           <TrackCard
                             key={trackKey(track)}
@@ -3583,14 +3594,14 @@ export default function App() {
             {/* PLAYLIST DETAIL VIEW */}
             {activeSection === 'playlist' && activePlaylist && (
               <section className="space-y-6">
-                <div className="flex flex-col gap-5 rounded-2xl border border-white/[0.08] bg-[#11141C] p-6 md:flex-row md:items-end md:justify-between">
-                  <div className="flex items-start gap-5 min-w-0">
+                <div className="flex flex-col gap-4 rounded-2xl border border-white/[0.08] bg-[#11141C] p-4 sm:gap-5 sm:p-6 md:flex-row md:items-end md:justify-between">
+                  <div className="flex items-start gap-3.5 sm:gap-5 min-w-0">
                     <div className="group relative shrink-0 space-y-1.5">
                       <PlaylistCover
                         tracks={activePlaylist.tracks}
                         customCoverDataUrl={activePlaylist.coverDataUrl}
                         alt={activePlaylist.name}
-                        className="h-24 w-24 sm:h-28 sm:w-28"
+                        className="h-20 w-20 sm:h-28 sm:w-28"
                       />
                       <input
                         ref={playlistCoverInputRef}
@@ -3628,7 +3639,7 @@ export default function App() {
                         )}
                       </div>
                     </div>
-                    <div className="min-w-0 space-y-1.5">
+                    <div className="min-w-0 flex-1 space-y-1.5">
                       <p className="text-xs font-medium text-[#60A5FA]">Playlist personalizada</p>
                       {editingPlaylistName ? (
                         <form
@@ -3636,25 +3647,25 @@ export default function App() {
                             e.preventDefault();
                             handleRenamePlaylist(activePlaylist.id, draftPlaylistName);
                           }}
-                          className="flex items-center gap-2"
+                          className="flex flex-wrap items-center gap-2"
                         >
                           <input
                             type="text"
                             value={draftPlaylistName}
                             onChange={(e) => setDraftPlaylistName(e.target.value)}
                             autoFocus
-                            className="rounded-md border border-[#3B82F6] bg-[#050505] px-2.5 py-1 font-display text-2xl font-bold text-[#FFFFFF] focus:outline-none"
+                            className="w-full min-w-0 flex-1 rounded-md border border-[#3B82F6] bg-[#050505] px-2.5 py-1 font-display text-lg font-bold text-[#FFFFFF] focus:outline-none sm:text-2xl"
                           />
                           <button
                             type="submit"
-                            className="rounded-md bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white"
+                            className="rounded-md bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white shrink-0"
                           >
                             Salvar
                           </button>
                         </form>
                       ) : (
-                        <div className="flex items-center gap-2">
-                          <h1 className="font-display text-2xl font-bold text-[#FFFFFF] sm:text-3xl truncate">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <h1 className="font-display text-xl font-bold text-[#FFFFFF] sm:text-3xl truncate">
                             {activePlaylist.name}
                           </h1>
                           <button
@@ -3894,16 +3905,16 @@ export default function App() {
             {/* AUTOMATIC SMART PLAYLIST VIEW */}
             {activeSection === 'smart' && activeSmartPlaylist && (
               <section className="space-y-6">
-                <div className="flex flex-col gap-5 rounded-2xl border border-white/[0.08] bg-[#11141C] p-6 sm:flex-row sm:items-end sm:justify-between">
-                  <div className="flex items-start gap-4 min-w-0">
-                    <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-xl border border-[#3B82F6]/40 bg-[#2563EB]/15 text-[#60A5FA]">
-                      <Sparkles className="h-9 w-9" strokeWidth={1.6} />
+                <div className="flex flex-col gap-4 rounded-2xl border border-white/[0.08] bg-[#11141C] p-4 sm:gap-5 sm:p-6 sm:flex-row sm:items-end sm:justify-between">
+                  <div className="flex items-start gap-3 sm:gap-4 min-w-0">
+                    <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-[#3B82F6]/40 bg-[#2563EB]/15 text-[#60A5FA] sm:h-20 sm:w-20">
+                      <Sparkles className="h-6 w-6 sm:h-9 sm:w-9" strokeWidth={1.6} />
                     </div>
                     <div className="min-w-0 space-y-1.5">
                       <span className="inline-flex items-center gap-1.5 rounded-md bg-[#2563EB]/15 px-2 py-0.5 text-[11px] font-medium text-[#60A5FA]">
                         Automática · {activeSmartPlaylist.badge}
                       </span>
-                      <h1 className="font-display text-2xl font-bold text-white sm:text-3xl truncate">
+                      <h1 className="font-display text-xl font-bold text-white sm:text-3xl truncate">
                         {activeSmartPlaylist.name}
                       </h1>
                       <p className="text-xs text-[#9CA3AF]">
@@ -4324,7 +4335,7 @@ export default function App() {
 
                 {/* Loading Skeleton */}
                 {!(activeSection === 'artistas' && artistSearched) && loading && (
-                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+                  <div className="grid grid-cols-2 gap-2.5 sm:gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
                     {Array.from({ length: 10 }).map((_, i) => (
                       <div
                         key={i}
@@ -4374,7 +4385,7 @@ export default function App() {
 
                 {!loading && !error && tracks.length > 0 && activeSection === 'catalogo' && (
                   viewMode === 'grid' ? (
-                    <section className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+                    <section className="grid grid-cols-2 gap-2.5 sm:gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
                       {displayTracks.map((track) => (
                         <TrackCard
                           key={trackKey(track)}
@@ -4742,16 +4753,25 @@ export default function App() {
               : 'bottom-[calc(74px+env(safe-area-inset-bottom))] lg:bottom-4'
           }`}
         >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm font-medium text-[#FFFFFF]">
-              <span className="font-mono text-[#60A5FA] tabular-nums">{selectedTracks.length}</span>{' '}
-              {selectedTracks.length === 1 ? 'selecionada' : 'selecionadas'}
-            </p>
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-medium text-[#FFFFFF] sm:text-sm">
+                <span className="font-mono text-[#60A5FA] tabular-nums">{selectedTracks.length}</span>{' '}
+                {selectedTracks.length === 1 ? 'selecionada' : 'selecionadas'}
+              </p>
               <button
                 type="button"
                 onClick={clearSelection}
-                className="rounded-lg px-3 py-1.5 text-xs font-medium text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white"
+                className="rounded-lg px-2.5 py-1 text-xs font-medium text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white sm:hidden"
+              >
+                Limpar
+              </button>
+            </div>
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar sm:flex-wrap sm:overflow-visible">
+              <button
+                type="button"
+                onClick={clearSelection}
+                className="hidden sm:inline-flex rounded-lg px-3 py-1.5 text-xs font-medium text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white"
               >
                 Limpar
               </button>
@@ -4760,7 +4780,7 @@ export default function App() {
                 onClick={() =>
                   setPlaylistModal({ open: true, mode: 'add', pendingTracks: selectedTracks })
                 }
-                className="flex items-center gap-1.5 rounded-lg border border-white/[0.15] bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/[0.12]"
+                className="flex items-center gap-1.5 rounded-lg border border-white/[0.15] bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/[0.12] whitespace-nowrap shrink-0"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Adicionar à Playlist
@@ -4776,7 +4796,7 @@ export default function App() {
                     initialTab: 'tracks',
                   })
                 }
-                className="flex items-center gap-1.5 rounded-lg border border-white/[0.15] bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-white hover:border-[#3B82F6]/50 hover:text-[#60A5FA]"
+                className="flex items-center gap-1.5 rounded-lg border border-white/[0.15] bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-white hover:border-[#3B82F6]/50 hover:text-[#60A5FA] whitespace-nowrap shrink-0"
               >
                 <Youtube className="h-3.5 w-3.5 text-red-400" />
                 Enviar p/ YouTube
@@ -4786,7 +4806,7 @@ export default function App() {
                 onClick={() =>
                   openBatchDownload(selectedTracks, `Acervo_${selectedTracks.length}_musicas`)
                 }
-                className="flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                className="flex items-center gap-1.5 rounded-lg bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8] whitespace-nowrap shrink-0"
               >
                 <Download className="h-3.5 w-3.5" />
                 Baixar em pastas
@@ -4921,14 +4941,14 @@ export default function App() {
 
       {authErrorModal && (
         <div
-          className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[9999] flex items-end justify-center bg-black/80 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           onClick={() => setAuthErrorModal(null)}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-label={authErrorModal.title}
-            className="w-full max-w-sm rounded-2xl border border-white/[0.12] bg-[#11141C] p-5 shadow-2xl space-y-4"
+            className="w-full max-w-sm rounded-t-2xl border border-white/[0.12] bg-[#11141C] p-4 pb-[max(1.1rem,env(safe-area-inset-bottom))] shadow-2xl space-y-4 sm:rounded-2xl sm:p-5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">

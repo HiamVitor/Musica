@@ -88,11 +88,11 @@ export function SharePlaylistModal({ playlist, onClose }: SharePlaylistModalProp
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/80 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[10000] flex items-end justify-center bg-black/80 p-0 backdrop-blur-xs sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#11141C] p-6 shadow-2xl space-y-5"
+        className="w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-t-2xl border border-white/[0.12] bg-[#11141C] p-4 pb-[max(1.1rem,env(safe-area-inset-bottom))] shadow-2xl space-y-4 sm:max-h-[90vh] sm:rounded-2xl sm:p-6 sm:space-y-5"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -128,10 +128,10 @@ export function SharePlaylistModal({ playlist, onClose }: SharePlaylistModalProp
             <img
               src={qrDataUrl}
               alt={`QR Code da playlist ${playlist.name}`}
-              className="h-44 w-44 rounded-lg bg-white p-1"
+              className="h-36 w-36 rounded-lg bg-white p-1 sm:h-44 sm:w-44"
             />
           ) : (
-            <div className="flex h-44 w-44 items-center justify-center rounded-lg bg-white/5 text-[#6B7280]">
+            <div className="flex h-36 w-36 items-center justify-center rounded-lg bg-white/5 text-[#6B7280] sm:h-44 sm:w-44">
               <QrCode className="h-10 w-10" />
             </div>
           )}

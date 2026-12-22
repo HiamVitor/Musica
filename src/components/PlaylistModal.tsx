@@ -47,7 +47,7 @@ export function PlaylistModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
       <div
         className="absolute inset-0 bg-black/75 backdrop-blur-xs"
         onClick={onClose}
@@ -57,7 +57,7 @@ export function PlaylistModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="playlist-modal-title"
-        className="relative w-full max-w-md rounded-xl border border-white/[0.1] bg-[#11141C] p-6 shadow-2xl"
+        className="relative max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-white/[0.1] bg-[#11141C] p-4 pb-[max(1.1rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-xl sm:p-6"
       >
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -128,7 +128,7 @@ export function PlaylistModal({
               }}
               placeholder="Ex: Estrada Noturna, Treino, Clássicos"
               maxLength={60}
-              className="mt-1.5 w-full rounded-lg border border-white/[0.1] bg-[#050505] px-3.5 py-2.5 text-sm text-[#FFFFFF] placeholder-[#6B7280] focus:border-[#3B82F6] focus:outline-none"
+              className="mt-1.5 w-full rounded-lg border border-white/[0.1] bg-[#050505] px-3.5 py-2.5 text-base text-[#FFFFFF] placeholder-[#6B7280] focus:border-[#3B82F6] focus:outline-none sm:text-sm"
             />
             {error && <p className="mt-1 text-xs text-red-400">{error}</p>}
           </div>
@@ -144,7 +144,7 @@ export function PlaylistModal({
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Ex: Músicas selecionadas para ouvir offline"
               maxLength={120}
-              className="mt-1.5 w-full rounded-lg border border-white/[0.1] bg-[#050505] px-3.5 py-2.5 text-sm text-[#FFFFFF] placeholder-[#6B7280] focus:border-[#3B82F6] focus:outline-none"
+              className="mt-1.5 w-full rounded-lg border border-white/[0.1] bg-[#050505] px-3.5 py-2.5 text-base text-[#FFFFFF] placeholder-[#6B7280] focus:border-[#3B82F6] focus:outline-none sm:text-sm"
             />
           </div>
 

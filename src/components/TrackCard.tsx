@@ -112,12 +112,12 @@ export function TrackCard({
         </button>
 
         {/* Duration label at bottom-left over scrim */}
-        <span className="pointer-events-none absolute bottom-3 left-3 font-mono text-xs font-medium text-white/95 tabular-nums">
+        <span className="pointer-events-none absolute bottom-2 left-2.5 font-mono text-[11px] font-medium text-white/95 tabular-nums sm:bottom-3 sm:left-3 sm:text-xs">
           {formatDuration(track.duration)}
         </span>
       </div>
 
-      <div className="flex flex-1 flex-col gap-2 p-3.5">
+      <div className="flex flex-1 flex-col gap-1.5 p-2.5 sm:gap-2 sm:p-3.5">
         <button
           type="button"
           onClick={() => onPlayToggle(track)}
@@ -164,8 +164,8 @@ export function TrackCard({
           </span>
         </div>
 
-        <div className="mt-auto flex items-center justify-between gap-1.5 pt-2 border-t border-white/[0.06]">
-          <div className="flex items-center gap-0.5">
+        <div className="mt-auto flex items-center justify-between gap-1 pt-1.5 border-t border-white/[0.06] sm:gap-1.5 sm:pt-2">
+          <div className="flex items-center gap-0 sm:gap-0.5">
             <button
               type="button"
               onClick={() => onAddToPlaylist(track)}
@@ -238,12 +238,12 @@ export function TrackCard({
               onClick={() => onDownloadSingle(track)}
               disabled={isDownloading}
               title="Baixar MP3 com capa de álbum embutida"
-              className="flex items-center gap-1.5 rounded-md bg-white/[0.06] px-2.5 py-1.5 text-xs font-medium text-[#FFFFFF] transition-colors hover:bg-[#2563EB] hover:text-white disabled:opacity-60 whitespace-nowrap shrink-0"
+              className="flex items-center gap-1 rounded-md bg-white/[0.06] px-2 py-1 text-[11px] font-medium text-[#FFFFFF] transition-colors hover:bg-[#2563EB] hover:text-white disabled:opacity-60 whitespace-nowrap shrink-0 sm:gap-1.5 sm:px-2.5 sm:py-1.5 sm:text-xs"
             >
               {isDownloading ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="h-3 w-3 animate-spin sm:h-3.5 sm:w-3.5" />
               ) : (
-                <Download className="h-3.5 w-3.5" />
+                <Download className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
               )}
               MP3
             </button>

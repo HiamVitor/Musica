@@ -46,7 +46,7 @@ export function ListFilterSortBar({
           placeholder={placeholder}
           aria-label={placeholder}
           className={`w-full rounded-lg border border-white/[0.1] bg-[#050505] text-white placeholder-[#6B7280] transition-colors focus:border-[#3B82F6] focus:outline-none ${
-            compact ? 'py-1.5 pr-7 pl-8 text-xs' : 'py-2 pr-8 pl-9 text-xs sm:text-sm'
+            compact ? 'py-1.5 pr-7 pl-8 text-xs' : 'py-2 pr-8 pl-9 text-[15px] sm:text-sm'
           }`}
         />
         {query && (

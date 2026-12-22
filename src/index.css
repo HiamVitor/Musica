@@ -30,7 +30,7 @@
     background-color: #050505;
     color: #FFFFFF;
     font-family: var(--font-sans);
-    overflow-x: hidden;
+    overflow-x: clip;
   }
 
   h1,

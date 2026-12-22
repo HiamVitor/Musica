@@ -363,7 +363,7 @@ export function YouTubeExportModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="yt-export-title"
@@ -371,9 +371,9 @@ export function YouTubeExportModal({
         if (e.target === e.currentTarget && canClose) onClose();
       }}
     >
-      <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0B0D12] shadow-2xl">
+      <div className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl border border-white/[0.1] bg-[#0B0D12] shadow-2xl sm:max-h-[90vh] sm:rounded-2xl">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-white/[0.08] px-6 py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-white/[0.08] px-4 py-3.5 sm:gap-4 sm:px-6 sm:py-4">
           <div className="flex items-center gap-3 min-w-0">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-500/15 text-red-400">
               <Youtube className="h-5 w-5" />
@@ -403,7 +403,7 @@ export function YouTubeExportModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+        <div className="flex-1 overflow-y-auto px-4 py-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4 sm:px-6 sm:py-5 sm:space-y-5">
           {errorMsg && (
             <div className="flex items-start gap-2.5 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-200">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />

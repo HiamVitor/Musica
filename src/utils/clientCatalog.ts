@@ -607,11 +607,60 @@ export async function searchYouTubeViaOAuth(
     }
   );
   if (!searchRes.ok) {
-    throw new Error(
-      searchRes.status === 401
-        ? 'Autorização do YouTube expirada. Conecte novamente.'
-        : 'Não foi possível pesquisar na API oficial do YouTube.'
-    );
+    let reason = '';
+    let apiMessage = '';
+    try {
+      const errBody = (await searchRes.json()) as {
+        error?: {
+          message?: string;
+          errors?: Array<{ reason?: string; message?: string }>;
+          details?: Array<{ reason?: string }>;
+        };
+      };
+      reason =
+        errBody?.error?.errors?.[0]?.reason ||
+        errBody?.error?.details?.[0]?.reason ||
+        '';
+      apiMessage =
+        errBody?.error?.errors?.[0]?.message || errBody?.error?.message || '';
+    } catch {
+      // ignore non-JSON body
+    }
+
+    if (searchRes.status === 401) {
+      throw new Error('Autorização do YouTube expirada. Conecte novamente.');
+    }
+    if (
+      reason === 'accessNotConfigured' ||
+      reason === 'SERVICE_DISABLED' ||
+      /has not been used in project|is disabled/i.test(apiMessage)
+    ) {
+      throw new Error(
+        'A YouTube Data API v3 está desativada no projeto do Google Cloud. Ative-a em Biblioteca de APIs para liberar a busca.'
+      );
+    }
+    if (
+      reason === 'insufficientPermissions' ||
+      reason === 'forbidden' ||
+      /insufficient authentication scopes/i.test(apiMessage)
+    ) {
+      throw new Error(
+        'Permissão do YouTube não concedida. Conecte novamente e marque a caixa de permissão do YouTube.'
+      );
+    }
+    if (reason === 'quotaExceeded' || reason === 'dailyLimitExceeded') {
+      throw new Error(
+        'Limite diário da API do YouTube atingido. Cole o link do vídeo diretamente acima ou tente amanhã.'
+      );
+    }
+    if (reason === 'youtubeSignupRequired') {
+      throw new Error(
+        'Essa conta Google ainda não tem um canal no YouTube configurado.'
+      );
+    }
+
+    const detail = reason ? ` (${searchRes.status}: ${reason})` : ` (${searchRes.status})`;
+    throw new Error(`Não foi possível pesquisar na API oficial do YouTube${detail}.`);
   }
   const searchData = (await searchRes.json()) as {
     items?: Array<{

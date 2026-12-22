@@ -538,8 +538,8 @@ export function OfflineLibrarySection({
       >
         <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
           <div>
-            <h1 className="flex items-center gap-2.5 font-display text-2xl font-bold text-[#FFFFFF] sm:text-3xl">
-              <HardDrive className="h-7 w-7 text-[#60A5FA]" />
+            <h1 className="flex items-center gap-2 font-display text-xl font-bold text-[#FFFFFF] sm:gap-2.5 sm:text-3xl">
+              <HardDrive className="h-5 w-5 shrink-0 text-[#60A5FA] sm:h-7 sm:w-7" />
               Offline &amp; Meus MP3s
             </h1>
             <p className="mt-1 text-xs leading-relaxed text-[#9CA3AF]">
