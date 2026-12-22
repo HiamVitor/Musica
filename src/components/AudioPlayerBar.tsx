@@ -24,6 +24,7 @@ import {
 import type { MusicTrack, RepeatMode } from '../types.ts';
 import { formatDuration, trackKey } from '../utils/format.ts';
 import { getOfflineTrackRecord } from '../utils/offlineDb.ts';
+import { isKnownStaticHost, resolveDirectTrackStreamUrl } from '../utils/clientCatalog.ts';
 import { CoverArt } from './CoverArt.tsx';
 import { ListFilterSortBar } from './ListFilterSortBar.tsx';
 import {
@@ -45,6 +46,8 @@ import {
   type EqPreset,
 } from '../utils/equalizer.ts';
 import { NowPlayingModal } from './NowPlayingModal.tsx';
+import type { AccentThemeId } from '../utils/accentTheme.ts';
+import type { VisualizerStyle } from './CircularVisualizer.tsx';
 
 export interface AudioPlayerHandle {
   seekBy: (seconds: number) => void;
@@ -126,6 +129,24 @@ interface AudioPlayerBarProps {
   autoExpandSignal?: number;
   initialResumeTime?: number;
   onPlaybackSnapshot?: (time: number) => void;
+  accentTheme?: AccentThemeId;
+  onChangeAccentTheme?: (id: AccentThemeId) => void;
+  visualizerStyle?: VisualizerStyle;
+  onChangeVisualizerStyle?: (style: VisualizerStyle) => void;
+  externalAudioPrefs?: {
+    eqPreset: EqPreset;
+    customEqGains: EqGains;
+    preampDb: number;
+    eqBypass: boolean;
+    skipSilence: boolean;
+  } | null;
+  onChangeAudioPrefs?: (patch: {
+    eqPreset?: EqPreset;
+    customEqGains?: EqGains;
+    preampDb?: number;
+    eqBypass?: boolean;
+    skipSilence?: boolean;
+  }) => void;
 }
 
 export function AudioPlayerBar({
@@ -151,6 +172,12 @@ export function AudioPlayerBar({
   autoExpandSignal = 0,
   initialResumeTime = 0,
   onPlaybackSnapshot,
+  accentTheme,
+  onChangeAccentTheme,
+  visualizerStyle,
+  onChangeVisualizerStyle,
+  externalAudioPrefs = null,
+  onChangeAudioPrefs,
 }: AudioPlayerBarProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const ytContainerRef = useRef<HTMLDivElement | null>(null);
@@ -264,6 +291,22 @@ export function AudioPlayerBar({
       localStorage.setItem('acervo_skip_silence_v1', skipSilence ? '1' : '0');
     } catch {}
   }, [skipSilence]);
+
+  // Apply remote/synced audio preferences received from Firestore across devices
+  useEffect(() => {
+    if (!externalAudioPrefs) return;
+    setEqPreset((prev) => (prev === externalAudioPrefs.eqPreset ? prev : externalAudioPrefs.eqPreset));
+    setCustomEqGains((prev) =>
+      prev.every((v, i) => v === externalAudioPrefs.customEqGains[i])
+        ? prev
+        : [...externalAudioPrefs.customEqGains] as EqGains
+    );
+    setPreampDb((prev) => (prev === externalAudioPrefs.preampDb ? prev : externalAudioPrefs.preampDb));
+    setEqBypass((prev) => (prev === externalAudioPrefs.eqBypass ? prev : externalAudioPrefs.eqBypass));
+    setSkipSilence((prev) =>
+      prev === externalAudioPrefs.skipSilence ? prev : externalAudioPrefs.skipSilence
+    );
+  }, [externalAudioPrefs]);
 
   const applyEqValues = (gains: EqGains, preamp: number) => {
     const ctx = audioCtxRef.current;
@@ -424,14 +467,17 @@ export function AudioPlayerBar({
     setCustomEqGains(next);
     setEqPreset('custom');
     setEqBypass(false);
+    onChangeAudioPrefs?.({ customEqGains: next, eqPreset: 'custom', eqBypass: false });
     ensureWebAudioConnected();
   };
 
   const handleResetEq = () => {
-    setCustomEqGains([0, 0, 0, 0, 0, 0]);
+    const flat: EqGains = [0, 0, 0, 0, 0, 0];
+    setCustomEqGains(flat);
     setPreampDb(0);
     setEqPreset('normal');
     setEqBypass(false);
+    onChangeAudioPrefs?.({ customEqGains: flat, preampDb: 0, eqPreset: 'normal', eqBypass: false });
   };
 
   // Sleep Timer countdown
@@ -590,7 +636,9 @@ export function AudioPlayerBar({
             setErrorMsg('Arquivo local não encontrado neste dispositivo');
             onPlayStateChange(false);
           } else {
-            audioRef.current.src = track.streamUrl;
+            audioRef.current.src = isKnownStaticHost()
+              ? resolveDirectTrackStreamUrl(track)
+              : track.streamUrl;
             audioRef.current.load();
             if (isPlaying) {
               audioRef.current.play().catch(() => onPlayStateChange(false));
@@ -605,7 +653,9 @@ export function AudioPlayerBar({
             onPlayStateChange(false);
             return;
           }
-          audioRef.current.src = track.streamUrl;
+          audioRef.current.src = isKnownStaticHost()
+            ? resolveDirectTrackStreamUrl(track)
+            : track.streamUrl;
           audioRef.current.load();
           if (isPlaying) {
             audioRef.current.play().catch(() => onPlayStateChange(false));
@@ -1200,23 +1250,37 @@ export function AudioPlayerBar({
         onChangeEqPreset={(p) => {
           setEqPreset(p);
           setEqBypass(false);
+          onChangeAudioPrefs?.({ eqPreset: p, eqBypass: false });
         }}
         eqGains={activeEqGains}
         preampDb={preampDb}
         eqBypass={eqBypass}
-        onToggleEqBypass={() => setEqBypass((v) => !v)}
+        onToggleEqBypass={() => {
+          const next = !eqBypass;
+          setEqBypass(next);
+          onChangeAudioPrefs?.({ eqBypass: next });
+        }}
         skipSilence={skipSilence}
-        onToggleSkipSilence={() => setSkipSilence((v) => !v)}
+        onToggleSkipSilence={() => {
+          const next = !skipSilence;
+          setSkipSilence(next);
+          onChangeAudioPrefs?.({ skipSilence: next });
+        }}
         onChangeEqBand={handleChangeEqBand}
         onChangePreampDb={(db) => {
           setPreampDb(db);
           if (eqBypass) setEqBypass(false);
+          onChangeAudioPrefs?.({ preampDb: db, ...(eqBypass ? { eqBypass: false } : {}) });
         }}
         onResetEq={handleResetEq}
         onSetSleepMinutes={(mins) => setSleepRemainingSec(mins ? mins * 60 : null)}
         onDownload={onDownload}
         onFindMp3Alternative={onFindMp3Alternative}
         analyser={analyserNode}
+        accentTheme={accentTheme}
+        onChangeAccentTheme={onChangeAccentTheme}
+        visualizerStyle={visualizerStyle}
+        onChangeVisualizerStyle={onChangeVisualizerStyle}
       />
     </>
   );

@@ -1,4 +1,5 @@
 import type { MusicTrack, Playlist, ZipFolderLayout } from '../types.ts';
+import { isKnownStaticHost, resolveDirectTrackStreamUrl } from './clientCatalog.ts';
 
 export function trackKey(track: Pick<MusicTrack, 'source' | 'id' | 'archiveFile'>): string {
   return track.archiveFile ? `${track.source}:${track.id}:${track.archiveFile}` : `${track.source}:${track.id}`;
@@ -120,6 +121,12 @@ export function groupTracksByArtist(
 }
 
 export function triggerSingleDownloadUrl(track: MusicTrack): string {
+  if (track.downloadUrl && /^https?:\/\//i.test(track.downloadUrl)) {
+    return track.downloadUrl;
+  }
+  if (isKnownStaticHost()) {
+    return resolveDirectTrackStreamUrl(track);
+  }
   const [basePath] = track.downloadUrl.split('?');
   const params = new URLSearchParams({
     title: track.title,

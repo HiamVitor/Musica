@@ -2,11 +2,22 @@ import { useState } from 'react';
 import { Disc3 } from 'lucide-react';
 import royalBlueVinylCover from '../assets/images/royal_blue_vinyl_cover_1797849204723.jpg';
 
+import { isKnownStaticHost } from '../utils/clientCatalog.ts';
+
 interface CoverArtProps {
   src: string | null;
   alt: string;
   className?: string;
   fallbackVariant?: 'vinyl' | 'mic';
+}
+
+function normalizeArtworkSrc(raw: string | null): string | null {
+  if (!raw) return null;
+  if (isKnownStaticHost() && raw.startsWith('/api/artwork/archive/')) {
+    const id = raw.slice('/api/artwork/archive/'.length).split('?')[0];
+    if (id) return `https://archive.org/services/img/${id}`;
+  }
+  return raw;
 }
 
 export function CoverArt({
@@ -16,8 +27,9 @@ export function CoverArt({
 }: CoverArtProps) {
   const [failed, setFailed] = useState(false);
   const [fallbackFailed, setFallbackFailed] = useState(false);
+  const resolvedSrc = normalizeArtworkSrc(src);
 
-  if ((!src || failed) && fallbackFailed) {
+  if ((!resolvedSrc || failed) && fallbackFailed) {
     return (
       <div
         className={`flex items-center justify-center bg-gradient-to-br from-[#131C30] via-[#0B0D12] to-[#050505] text-[#60A5FA] ${className}`}
@@ -30,12 +42,12 @@ export function CoverArt({
 
   return (
     <img
-      src={!src || failed ? royalBlueVinylCover : src}
+      src={!resolvedSrc || failed ? royalBlueVinylCover : resolvedSrc}
       alt={alt}
       loading="lazy"
       referrerPolicy="no-referrer"
       onError={() => {
-        if (!failed && src) setFailed(true);
+        if (!failed && resolvedSrc) setFailed(true);
         else setFallbackFailed(true);
       }}
       className={className}

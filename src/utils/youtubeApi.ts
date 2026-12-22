@@ -1,4 +1,10 @@
 import type { MusicTrack } from '../types.ts';
+import { getCachedYouTubeToken } from '../firebase/config.ts';
+import {
+  isKnownStaticHost,
+  markBackendAvailable,
+  searchYouTubeViaOAuth,
+} from './clientCatalog.ts';
 
 export type YouTubePrivacyStatus = 'private' | 'unlisted' | 'public';
 
@@ -327,10 +333,29 @@ export async function resolveItemToYouTubeVideo(
   const query = (item.searchQuery || item.label || '').trim();
   if (!query) return null;
 
-  const res = await fetch(`/api/youtube/search?query=${encodeURIComponent(query)}`);
-  if (!res.ok) return null;
-  const data = await res.json();
-  const tracks: MusicTrack[] = Array.isArray(data?.tracks) ? data.tracks : [];
+  let tracks: MusicTrack[] = [];
+  if (!isKnownStaticHost()) {
+    try {
+      const res = await fetch(`/api/youtube/search?query=${encodeURIComponent(query)}`);
+      const ctype = res.headers.get('content-type') || '';
+      if (res.ok && ctype.includes('application/json')) {
+        const data = await res.json();
+        tracks = Array.isArray(data?.tracks) ? data.tracks : [];
+      } else if (res.status === 404 || !ctype.includes('application/json')) {
+        markBackendAvailable(false);
+      }
+    } catch {
+      markBackendAvailable(false);
+    }
+  }
+
+  if (tracks.length === 0) {
+    const token = getCachedYouTubeToken();
+    if (token) {
+      tracks = await searchYouTubeViaOAuth(query, token, 5).catch(() => []);
+    }
+  }
+
   const first = tracks.find((t) => VIDEO_ID_RE.test(t.id));
   if (!first) return null;
 

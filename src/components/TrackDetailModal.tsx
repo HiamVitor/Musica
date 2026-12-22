@@ -3,6 +3,11 @@ import { Download, ImagePlus, Loader2, RotateCcw, Save, X } from 'lucide-react';
 import type { MusicTrack } from '../types.ts';
 import { formatDuration, trackKey } from '../utils/format.ts';
 import { updateOfflineTrackMeta } from '../utils/offlineDb.ts';
+import {
+  isKnownStaticHost,
+  markBackendAvailable,
+  resolveDirectTrackStreamUrl,
+} from '../utils/clientCatalog.ts';
 import { CoverArt } from './CoverArt.tsx';
 
 interface TrackDetailModalProps {
@@ -96,26 +101,40 @@ export function TrackDetailModal({
         return;
       }
 
-      const res = await fetch('/api/download/track-custom', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          source: track.source,
-          id: track.id,
-          title: title.trim(),
-          artist: artist.trim(),
-          album: album.trim() || title.trim(),
-          genre: genre.trim() || 'Geral',
-          year: parsedYear && parsedYear >= 1900 && parsedYear <= 2030 ? parsedYear : null,
-          archiveFile: track.archiveFile,
-          customCoverDataUrl,
-        }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => null);
-        throw new Error(body?.error || 'Falha ao gerar o arquivo MP3.');
+      let blob: Blob;
+      if (isKnownStaticHost()) {
+        const directRes = await fetch(resolveDirectTrackStreamUrl(track));
+        if (!directRes.ok) throw new Error('Falha ao baixar o arquivo MP3.');
+        blob = await directRes.blob();
+      } else {
+        const res = await fetch('/api/download/track-custom', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            source: track.source,
+            id: track.id,
+            title: title.trim(),
+            artist: artist.trim(),
+            album: album.trim() || title.trim(),
+            genre: genre.trim() || 'Geral',
+            year: parsedYear && parsedYear >= 1900 && parsedYear <= 2030 ? parsedYear : null,
+            archiveFile: track.archiveFile,
+            customCoverDataUrl,
+          }),
+        });
+        if (res.status === 404 || res.status === 405) {
+          markBackendAvailable(false);
+          const directRes = await fetch(resolveDirectTrackStreamUrl(track));
+          if (!directRes.ok) throw new Error('Falha ao baixar o arquivo MP3.');
+          blob = await directRes.blob();
+        } else {
+          if (!res.ok) {
+            const body = await res.json().catch(() => null);
+            throw new Error(body?.error || 'Falha ao gerar o arquivo MP3.');
+          }
+          blob = await res.blob();
+        }
       }
-      const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;

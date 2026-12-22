@@ -19,6 +19,11 @@ import {
   groupTracksByLayout,
   sanitizeFolderPreview,
 } from '../utils/format.ts';
+import {
+  exportClientZipBatch,
+  isKnownStaticHost,
+  markBackendAvailable,
+} from '../utils/clientCatalog.ts';
 
 interface DownloadModalProps {
   isOpen: boolean;
@@ -94,19 +99,63 @@ export function DownloadModal({
       updatedAt: Date.now(),
     });
 
-    const pollInterval = window.setInterval(async () => {
-      try {
-        const res = await fetch(`/api/download/progress/${encodeURIComponent(jobId)}`);
-        if (res.ok) {
-          const data = (await res.json()) as BatchDownloadProgress;
-          setProgress(data);
-        }
-      } catch {
-        // Ignore transient poll errors
+    const runClientZipFallback = async () => {
+      const { blob, failedTracks, succeeded } = await exportClientZipBatch({
+        tracks: targetTracks,
+        archiveName: rootFolder,
+        folderLayout,
+        includeM3u,
+        jobId,
+        signal: controller.signal,
+        onProgress: (p) => setProgress(p),
+      });
+      if (succeeded === 0) {
+        throw new Error('Não foi possível baixar as faixas diretamente no navegador.');
       }
-    }, 600);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${rootFolder}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setProgress({
+        jobId,
+        status: 'done',
+        total: targetTracks.length,
+        completed: targetTracks.length,
+        currentTrack: 'Arquivo ZIP salvo no seu dispositivo!',
+        currentGenre: '',
+        succeeded,
+        failed: failedTracks.length,
+        failedTracks,
+        updatedAt: Date.now(),
+      });
+      if (onBatchComplete) onBatchComplete(targetTracks);
+    };
+
+    const useStaticOnly = isKnownStaticHost();
+    const pollInterval = useStaticOnly
+      ? 0
+      : window.setInterval(async () => {
+          try {
+            const res = await fetch(`/api/download/progress/${encodeURIComponent(jobId)}`);
+            if (res.ok) {
+              const data = (await res.json()) as BatchDownloadProgress;
+              setProgress(data);
+            }
+          } catch {
+            // Ignore transient poll errors
+          }
+        }, 600);
 
     try {
+      if (useStaticOnly) {
+        await runClientZipFallback();
+        return;
+      }
+
       const payload = {
         archiveName: rootFolder,
         folderLayout,
@@ -130,6 +179,13 @@ export function DownloadModal({
         body: JSON.stringify(payload),
         signal: controller.signal,
       });
+
+      if (res.status === 404 || res.status === 405) {
+        markBackendAvailable(false);
+        if (pollInterval) window.clearInterval(pollInterval);
+        await runClientZipFallback();
+        return;
+      }
 
       if (!res.ok) {
         const errData = await res.json().catch(() => null);

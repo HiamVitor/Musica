@@ -36,6 +36,10 @@ service cloud.firestore {
       return src is string && src in ['audius', 'archive', 'youtube'];
     }
 
+    function isValidGain(val) {
+      return val is number && val >= -12 && val <= 12;
+    }
+
     function isValidPlaylist(data, userId) {
       return data.keys().hasAll(['ownerId', 'name', 'description', 'trackCount', 'tracks', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['ownerId', 'name', 'description', 'trackCount', 'tracks', 'createdAt', 'updatedAt'])
@@ -81,6 +85,44 @@ service cloud.firestore {
         && data.downloadedAt is timestamp;
     }
 
+    function isValidRecentPlay(data, userId) {
+      return data.keys().hasAll(['ownerId', 'trackId', 'source', 'title', 'artist', 'genre', 'duration', 'playedAt'])
+        && data.keys().hasOnly(['ownerId', 'trackId', 'source', 'title', 'artist', 'album', 'genre', 'year', 'duration', 'bitrateLabel', 'artworkUrl', 'archiveFile', 'playedAt'])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.trackId is string && data.trackId.size() >= 1 && data.trackId.size() <= 120
+        && isValidTrackSource(data.source)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 120
+        && (!('album' in data) || (data.album is string && data.album.size() <= 180))
+        && data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 80
+        && (!('year' in data) || (data.year is int && data.year >= 1900 && data.year <= 2030))
+        && data.duration is int && data.duration >= 0 && data.duration <= 7200
+        && (!('bitrateLabel' in data) || (data.bitrateLabel is string && data.bitrateLabel.size() <= 40))
+        && (!('artworkUrl' in data) || (data.artworkUrl is string && data.artworkUrl.size() <= 300))
+        && (!('archiveFile' in data) || (data.archiveFile is string && data.archiveFile.size() <= 240))
+        && data.playedAt is timestamp;
+    }
+
+    function isValidUserPreferences(data, userId) {
+      return data.keys().hasAll(['ownerId', 'accentTheme', 'visualizerStyle', 'eqPreset', 'customEqGains', 'preampDb', 'eqBypass', 'skipSilence', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'accentTheme', 'visualizerStyle', 'eqPreset', 'customEqGains', 'preampDb', 'eqBypass', 'skipSilence', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.accentTheme is string && data.accentTheme in ['royal', 'ruby', 'emerald', 'purple', 'white']
+        && data.visualizerStyle is string && data.visualizerStyle in ['disc', 'wave', 'pulse', 'bars']
+        && data.eqPreset is string && data.eqPreset in ['normal', 'bass', 'vocal', 'rock', 'electronic', 'custom']
+        && data.customEqGains is list && data.customEqGains.size() == 6
+        && isValidGain(data.customEqGains[0])
+        && isValidGain(data.customEqGains[1])
+        && isValidGain(data.customEqGains[2])
+        && isValidGain(data.customEqGains[3])
+        && isValidGain(data.customEqGains[4])
+        && isValidGain(data.customEqGains[5])
+        && data.preampDb is number && data.preampDb >= -6 && data.preampDb <= 6
+        && data.eqBypass is bool
+        && data.skipSilence is bool
+        && data.updatedAt is timestamp;
+    }
+
     // User Playlists
     match /users/{userId}/playlists/{playlistId} {
       allow get: if isOwner(userId) && isValidId(playlistId);
@@ -122,6 +164,40 @@ service cloud.firestore {
         && incoming().downloadedAt == request.time;
       allow update: if false;
       allow delete: if isVerifiedOwner(userId) && isValidId(downloadId);
+    }
+
+    // User Recently Played Tracks
+    match /users/{userId}/recentPlays/{recentId} {
+      allow get: if isOwner(userId) && isValidId(recentId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(recentId)
+        && isValidRecentPlay(incoming(), userId)
+        && incoming().playedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(recentId)
+        && isValidRecentPlay(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().playedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['trackId', 'source', 'title', 'artist', 'album', 'genre', 'year', 'duration', 'bitrateLabel', 'artworkUrl', 'archiveFile', 'playedAt']);
+      allow delete: if isVerifiedOwner(userId) && isValidId(recentId);
+    }
+
+    // User Preferences (theme, visualizer, EQ, audio toggles)
+    match /users/{userId}/preferences/{prefId} {
+      allow get: if isOwner(userId) && prefId == 'main';
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && prefId == 'main'
+        && isValidUserPreferences(incoming(), userId)
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && prefId == 'main'
+        && isValidUserPreferences(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['accentTheme', 'visualizerStyle', 'eqPreset', 'customEqGains', 'preampDb', 'eqBypass', 'skipSilence', 'updatedAt']);
+      allow delete: if isVerifiedOwner(userId) && prefId == 'main';
     }
   }
 }

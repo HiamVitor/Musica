@@ -147,6 +147,123 @@
         }
       },
       "required": ["ownerId", "trackId", "source", "title", "artist", "genre", "format", "downloadedAt"]
+    },
+    "RecentPlayEntry": {
+      "title": "RecentPlayEntry",
+      "description": "Recently played track synced across devices for the signed-in user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "trackId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "source": {
+          "type": "string",
+          "enum": ["audius", "archive", "youtube"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "artist": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "album": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "genre": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "year": {
+          "type": "integer"
+        },
+        "duration": {
+          "type": "integer"
+        },
+        "bitrateLabel": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "artworkUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "archiveFile": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "playedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "trackId", "source", "title", "artist", "genre", "duration", "playedAt"]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Visual theme, visualizer style, equalizer settings, and audio toggles synced across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accentTheme": {
+          "type": "string",
+          "enum": ["royal", "ruby", "emerald", "purple", "white"]
+        },
+        "visualizerStyle": {
+          "type": "string",
+          "enum": ["disc", "wave", "pulse", "bars"]
+        },
+        "eqPreset": {
+          "type": "string",
+          "enum": ["normal", "bass", "vocal", "rock", "electronic", "custom"]
+        },
+        "customEqGains": {
+          "type": "array",
+          "description": "Fixed 6-band EQ gain array in dB (-12 to +12)."
+        },
+        "preampDb": {
+          "type": "number"
+        },
+        "eqBypass": {
+          "type": "boolean"
+        },
+        "skipSilence": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "accentTheme",
+        "visualizerStyle",
+        "eqPreset",
+        "customEqGains",
+        "preampDb",
+        "eqBypass",
+        "skipSilence",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -161,6 +278,14 @@
     "/users/{userId}/downloads/{downloadId}": {
       "schema": { "$ref": "#/entities/DownloadEntry" },
       "description": "Private download history records owned by the authenticated user."
+    },
+    "/users/{userId}/recentPlays/{recentId}": {
+      "schema": { "$ref": "#/entities/RecentPlayEntry" },
+      "description": "Recently played tracks synced in real time across the authenticated user's devices."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Theme, visualizer, equalizer, and playback preferences synced across the authenticated user's devices."
     }
   }
 }

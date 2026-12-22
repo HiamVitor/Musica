@@ -100,6 +100,10 @@ interface NowPlayingModalProps {
   onDownload: (track: MusicTrack) => void;
   onFindMp3Alternative?: (track: MusicTrack) => void;
   analyser?: AnalyserNode | null;
+  accentTheme?: AccentThemeId;
+  onChangeAccentTheme?: (id: AccentThemeId) => void;
+  visualizerStyle?: VisualizerStyle;
+  onChangeVisualizerStyle?: (style: VisualizerStyle) => void;
 }
 
 const SPEED_OPTIONS = [0.75, 1, 1.25, 1.5];
@@ -152,6 +156,10 @@ export function NowPlayingModal({
   onDownload,
   onFindMp3Alternative,
   analyser = null,
+  accentTheme: controlledAccentTheme,
+  onChangeAccentTheme,
+  visualizerStyle: controlledVisualizerStyle,
+  onChangeVisualizerStyle,
 }: NowPlayingModalProps) {
   const [showUpcoming, setShowUpcoming] = useState(false);
   const [showCustomEq, setShowCustomEq] = useState(eqPreset === 'custom');
@@ -159,19 +167,24 @@ export function NowPlayingModal({
   const [queueSort, setQueueSort] = useState<TrackListSort>('default');
   const [dragY, setDragY] = useState(0);
   const [coverDragX, setCoverDragX] = useState(0);
-  const [visualizerStyle, setVisualizerStyle] = useState<VisualizerStyle>(loadVisualizerStyle);
-  const [accentTheme, setAccentTheme] = useState<AccentThemeId>(loadAccentTheme);
+  const [localVisualizerStyle, setLocalVisualizerStyle] = useState<VisualizerStyle>(loadVisualizerStyle);
+  const [localAccentTheme, setLocalAccentTheme] = useState<AccentThemeId>(loadAccentTheme);
+
+  const visualizerStyle = controlledVisualizerStyle ?? localVisualizerStyle;
+  const accentTheme = controlledAccentTheme ?? localAccentTheme;
 
   const handleSelectAccent = (id: AccentThemeId) => {
-    setAccentTheme(id);
+    setLocalAccentTheme(id);
     applyAccentTheme(id);
+    onChangeAccentTheme?.(id);
   };
 
   const handleSelectVisualizerStyle = (next: VisualizerStyle) => {
-    setVisualizerStyle(next);
+    setLocalVisualizerStyle(next);
     try {
       localStorage.setItem(VISUALIZER_STORAGE_KEY, next);
     } catch {}
+    onChangeVisualizerStyle?.(next);
   };
   const headerTouchStartY = useRef<number | null>(null);
   const coverTouchStartX = useRef<number | null>(null);

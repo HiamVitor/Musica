@@ -4,15 +4,18 @@ import {
   Calendar,
   Clock,
   Cloud,
+  CloudOff,
   Disc3,
   FolderKanban,
   HardDrive,
   Heart,
   History,
   ListMusic,
+  Loader2,
   LogIn,
   LogOut,
   Plus,
+  RefreshCw,
   Sparkles,
   Upload,
   Users,
@@ -28,6 +31,8 @@ import {
 } from '../utils/accentTheme.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 
+export type CloudSyncStatus = 'idle' | 'syncing' | 'synced' | 'pending' | 'offline';
+
 interface SidebarProps {
   activeSection: ActiveSection;
   activePlaylistId: string | null;
@@ -42,7 +47,8 @@ interface SidebarProps {
   onChangeAccentTheme: (id: AccentThemeId) => void;
   isOpenMobile: boolean;
   user: User | null;
-  syncingCloud: boolean;
+  syncStatus: CloudSyncStatus;
+  onManualSync?: () => void;
   onCloseMobile: () => void;
   onNavigate: (section: ActiveSection) => void;
   onSelectPlaylist: (playlistId: string) => void;
@@ -75,7 +81,8 @@ export function Sidebar({
   onChangeAccentTheme,
   isOpenMobile,
   user,
-  syncingCloud,
+  syncStatus,
+  onManualSync,
   onCloseMobile,
   onNavigate,
   onSelectPlaylist,
@@ -356,39 +363,90 @@ export function Sidebar({
         </div>
         <PWAInstallButton />
         {user ? (
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              {user.photoURL ? (
-                <img
-                  src={user.photoURL}
-                  alt={user.displayName || 'Usuário'}
-                  referrerPolicy="no-referrer"
-                  className="h-8 w-8 rounded-full object-cover shrink-0 border border-white/10"
-                />
-              ) : (
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#2563EB]/20 text-xs font-semibold text-[#60A5FA]">
-                  {(user.displayName || user.email || 'U').charAt(0).toUpperCase()}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-2 min-w-0">
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={user.displayName || 'Usuário'}
+                    referrerPolicy="no-referrer"
+                    className="h-8 w-8 rounded-full object-cover shrink-0 border border-white/10"
+                  />
+                ) : (
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#2563EB]/20 text-xs font-semibold text-[#60A5FA]">
+                    {(user.displayName || user.email || 'U').charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-medium text-[#FFFFFF]">
+                    {user.displayName || 'Conta conectada'}
+                  </p>
+                  {user.email && (
+                    <p className="truncate text-[10px] text-[#9CA3AF]" title={user.email}>
+                      {user.email}
+                    </p>
+                  )}
                 </div>
-              )}
-              <div className="min-w-0">
-                <p className="truncate text-xs font-medium text-[#FFFFFF]">
-                  {user.displayName || 'Conta conectada'}
-                </p>
-                <p className="flex items-center gap-1 truncate text-[10px] text-[#9CA3AF]">
-                  <Cloud className="h-3 w-3 text-[#60A5FA] shrink-0" />
-                  {syncingCloud ? 'Sincronizando...' : 'Nuvem ativa'}
-                </p>
+              </div>
+              <div className="flex items-center gap-0.5 shrink-0">
+                {onManualSync && (
+                  <button
+                    type="button"
+                    onClick={onManualSync}
+                    disabled={syncStatus === 'syncing'}
+                    title="Sincronizar agora"
+                    aria-label="Sincronizar agora"
+                    className="rounded-md p-1.5 text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${syncStatus === 'syncing' ? 'animate-spin text-[#60A5FA]' : ''}`}
+                    />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  title="Trocar ou sair da conta"
+                  aria-label="Trocar ou sair da conta"
+                  className="rounded-md p-1.5 text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </button>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onSignOut}
-              title="Sair da conta"
-              aria-label="Sair da conta"
-              className="rounded-md p-1.5 text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white shrink-0"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
+            <p className="flex items-center gap-1.5 text-[10px] text-[#9CA3AF] px-0.5">
+              {syncStatus === 'syncing' && (
+                <>
+                  <Loader2 className="h-3 w-3 animate-spin text-[#60A5FA] shrink-0" />
+                  <span className="truncate">Sincronizando dispositivos...</span>
+                </>
+              )}
+              {syncStatus === 'synced' && (
+                <>
+                  <Cloud className="h-3 w-3 text-[#60A5FA] shrink-0" />
+                  <span className="truncate text-[#D1D5DB]">Sincronizado em tempo real</span>
+                </>
+              )}
+              {syncStatus === 'pending' && (
+                <>
+                  <CloudOff className="h-3 w-3 text-amber-400 shrink-0" />
+                  <span className="truncate text-amber-300">Offline · salvo p/ enviar</span>
+                </>
+              )}
+              {syncStatus === 'offline' && (
+                <>
+                  <CloudOff className="h-3 w-3 text-[#9CA3AF] shrink-0" />
+                  <span className="truncate">Offline · usando cache local</span>
+                </>
+              )}
+              {syncStatus === 'idle' && (
+                <>
+                  <Cloud className="h-3 w-3 text-[#60A5FA] shrink-0" />
+                  <span className="truncate">Nuvem ativa</span>
+                </>
+              )}
+            </p>
           </div>
         ) : (
           <button

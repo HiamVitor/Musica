@@ -1,12 +1,46 @@
 import { initializeApp } from 'firebase/app';
-import { GoogleAuthProvider, getAuth, onAuthStateChanged, signInWithPopup, type User } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  GoogleAuthProvider,
+  getAuth,
+  onAuthStateChanged,
+  signInWithPopup,
+  type User,
+} from 'firebase/auth';
+import {
+  doc,
+  enableNetwork,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  waitForPendingWrites,
+  type Firestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+
+function initOfflineFirestore(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = initOfflineFirestore();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const SCOPES = ['https://www.googleapis.com/auth/youtube.force-ssl'];
 
@@ -46,6 +80,24 @@ export async function requestYouTubeAccessToken(
   }
   cachedYouTubeAccessToken = credential.accessToken;
   return { user: result.user, accessToken: credential.accessToken };
+}
+
+export async function flushCloudSync(timeoutMs = 8000): Promise<'synced' | 'offline'> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return 'offline';
+  }
+  try {
+    await enableNetwork(db);
+    await Promise.race([
+      waitForPendingWrites(db),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('sync_timeout')), timeoutMs)
+      ),
+    ]);
+    return 'synced';
+  } catch {
+    return 'offline';
+  }
 }
 
 export enum OperationType {
@@ -101,11 +153,12 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.warn('Firestore operando em modo offline com cache local.');
     }
   }
 }

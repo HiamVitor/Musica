@@ -47,7 +47,12 @@ import { PlaylistCover, resizeImageFileToDataUrl } from './components/PlaylistCo
 import { PlaylistModal } from './components/PlaylistModal.tsx';
 import { PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { SharePlaylistModal } from './components/SharePlaylistModal.tsx';
-import { Sidebar } from './components/Sidebar.tsx';
+import { Sidebar, type CloudSyncStatus } from './components/Sidebar.tsx';
+import {
+  VISUALIZER_STORAGE_KEY,
+  loadVisualizerStyle,
+  type VisualizerStyle,
+} from './components/CircularVisualizer.tsx';
 import { TrackCard } from './components/TrackCard.tsx';
 import { TrackDetailModal } from './components/TrackDetailModal.tsx';
 import { TrackRow } from './components/TrackRow.tsx';
@@ -58,17 +63,48 @@ import {
   sortTracksByOption,
   type TrackListSort,
 } from './utils/trackFilterSort.ts';
-import { auth, clearYouTubeToken, googleProvider } from './firebase/config.ts';
+import {
+  auth,
+  clearYouTubeToken,
+  flushCloudSync,
+  getCachedYouTubeToken,
+  googleProvider,
+  requestYouTubeAccessToken,
+} from './firebase/config.ts';
+import {
+  CLIENT_GENRE_CATEGORIES,
+  buildDirectYouTubeTrack,
+  extractYouTubeVideoId,
+  isKnownStaticHost,
+  markBackendAvailable,
+  queryClientCatalog,
+  searchClientArtistMp3Tracks,
+  searchYouTubeViaOAuth,
+} from './utils/clientCatalog.ts';
 import {
   addCloudDownload,
   addCloudFavorite,
+  clearCloudRecentPlays,
   deleteCloudPlaylist,
-  loadCloudDownloads,
-  loadCloudFavorites,
-  loadCloudPlaylists,
   removeCloudFavorite,
   saveCloudPlaylist,
+  saveCloudPreferences,
+  subscribeCloudDownloads,
+  subscribeCloudFavorites,
+  subscribeCloudPlaylists,
+  subscribeCloudPreferences,
+  subscribeCloudRecentPlays,
+  upsertCloudRecentPlay,
+  type CloudSyncMeta,
+  type CloudUserPreferences,
 } from './firebase/syncService.ts';
+import {
+  loadSavedCustomEq,
+  loadSavedEqPreset,
+  loadSavedPreampDb,
+  type EqGains,
+  type EqPreset,
+} from './utils/equalizer.ts';
 import type {
   ActiveSection,
   DownloadHistoryEntry,
@@ -118,6 +154,7 @@ import {
   type AccentThemeId,
 } from './utils/accentTheme.ts';
 import {
+  RECENT_PLAYS_KEY,
   clearRecentPlaysStorage,
   loadRecentPlays,
   recordRecentPlay,
@@ -164,7 +201,22 @@ export default function App() {
 
   // Firebase Auth & Cloud Sync state
   const [authUser, setAuthUser] = useState<User | null>(null);
-  const [syncingCloud, setSyncingCloud] = useState(false);
+  const [authReady, setAuthReady] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('idle');
+  const [initialCloudReadyForUid, setInitialCloudReadyForUid] = useState<string | null>(null);
+  const knownCloudPlaylistIdsRef = useRef<Set<string>>(new Set());
+  const prefsExistInCloudRef = useRef(false);
+  const lastSyncedPrefsJsonRef = useRef<string>('');
+  const seededLocalForUidRef = useRef<string | null>(null);
+  const syncMetaRef = useRef<
+    Record<'playlists' | 'favorites' | 'downloads' | 'recent' | 'prefs', CloudSyncMeta & { ready: boolean }>
+  >({
+    playlists: { fromCache: true, hasPendingWrites: false, ready: false },
+    favorites: { fromCache: true, hasPendingWrites: false, ready: false },
+    downloads: { fromCache: true, hasPendingWrites: false, ready: false },
+    recent: { fromCache: true, hasPendingWrites: false, ready: false },
+    prefs: { fromCache: true, hasPendingWrites: false, ready: false },
+  });
 
   // Catalog state
   const [genres, setGenres] = useState<GenreCategory[]>([
@@ -184,6 +236,7 @@ export default function App() {
   const [ytResults, setYtResults] = useState<MusicTrack[]>([]);
   const [ytLoading, setYtLoading] = useState(false);
   const [ytError, setYtError] = useState<string | null>(null);
+  const [ytNeedsAuth, setYtNeedsAuth] = useState(false);
 
   // Dedicated Artist MP3 search state (Audius profiles + Internet Archive multi-track albums)
   const [artistQuery, setArtistQuery] = useState('');
@@ -221,6 +274,39 @@ export default function App() {
   const [playCounts, setPlayCounts] = useState<Record<string, number>>(loadPlayCounts);
   const [recentPlays, setRecentPlays] = useState<RecentPlayEntry[]>(loadRecentPlays);
   const [accentTheme, setAccentTheme] = useState<AccentThemeId>(loadAccentTheme);
+  const [visualizerStyle, setVisualizerStyle] = useState<VisualizerStyle>(loadVisualizerStyle);
+  const [audioPrefs, setAudioPrefs] = useState<{
+    eqPreset: EqPreset;
+    customEqGains: EqGains;
+    preampDb: number;
+    eqBypass: boolean;
+    skipSilence: boolean;
+  }>(() => ({
+    eqPreset: loadSavedEqPreset(),
+    customEqGains: loadSavedCustomEq(),
+    preampDb: loadSavedPreampDb(),
+    eqBypass: (() => {
+      try {
+        return localStorage.getItem('acervo_eq_bypass_v1') === '1';
+      } catch {
+        return false;
+      }
+    })(),
+    skipSilence: (() => {
+      try {
+        return localStorage.getItem('acervo_skip_silence_v1') === '1';
+      } catch {
+        return false;
+      }
+    })(),
+  }));
+  const [externalAudioPrefs, setExternalAudioPrefs] = useState<{
+    eqPreset: EqPreset;
+    customEqGains: EqGains;
+    preampDb: number;
+    eqBypass: boolean;
+    skipSilence: boolean;
+  } | null>(null);
   const [sharePlaylist, setSharePlaylist] = useState<Playlist | null>(null);
   const [voiceListening, setVoiceListening] = useState(false);
   const playlistCoverInputRef = useRef<HTMLInputElement | null>(null);
@@ -380,84 +466,313 @@ export default function App() {
     } catch {}
   }, [downloadHistory]);
 
-  // Listen to Firebase Auth state & sync cloud data when signed in
+  const recomputeSyncStatus = useCallback(() => {
+    const entries = Object.values(syncMetaRef.current);
+    const anyPending = entries.some((e) => e.hasPendingWrites);
+    const anyReady = entries.some((e) => e.ready);
+    const allFromCache = entries.every((e) => e.fromCache);
+    const online = typeof navigator === 'undefined' ? true : navigator.onLine;
+    if (!online) {
+      setSyncStatus(anyPending ? 'pending' : 'offline');
+    } else if (anyPending) {
+      setSyncStatus('syncing');
+    } else if (!anyReady) {
+      setSyncStatus('syncing');
+    } else if (allFromCache) {
+      setSyncStatus('offline');
+    } else {
+      setSyncStatus('synced');
+    }
+  }, []);
+
+  const serializePrefs = useCallback(
+    (p: Omit<CloudUserPreferences, 'updatedAt'>) =>
+      JSON.stringify({
+        accentTheme: p.accentTheme,
+        visualizerStyle: p.visualizerStyle,
+        eqPreset: p.eqPreset,
+        customEqGains: p.customEqGains,
+        preampDb: p.preampDb,
+        eqBypass: p.eqBypass,
+        skipSilence: p.skipSilence,
+      }),
+    []
+  );
+
+  // Listen to Firebase Auth state (gates all real-time Firestore subscriptions)
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (user) => {
+    const unsub = onAuthStateChanged(auth, (user) => {
       setAuthUser(user);
-      if (!user) return;
-      setSyncingCloud(true);
-      try {
-        const [cloudPls, cloudFavs, cloudHist] = await Promise.all([
-          loadCloudPlaylists(user.uid),
-          loadCloudFavorites(user.uid),
-          loadCloudDownloads(user.uid),
-        ]);
-
-        // If cloud is empty and user has local playlists, push local once
-        const localPls = loadJsonStorage<Playlist[]>(PLAYLISTS_STORAGE_KEY, []);
-        if (cloudPls.length === 0) {
-          for (const pl of localPls.slice(0, 20)) {
-            await saveCloudPlaylist(user.uid, pl, false);
-          }
-          setPlaylists(localPls);
-        } else {
-          // Preserve device-only local MP3 tracks & local-only playlists (e.g. Offline)
-          const mergedMap = new Map<string, Playlist>();
-          for (const cpl of cloudPls) {
-            mergedMap.set(cpl.id, cpl);
-          }
-          for (const lpl of localPls) {
-            const localTracks = lpl.tracks.filter((t) => t.source === 'local');
-            const existing = mergedMap.get(lpl.id);
-            if (existing) {
-              if (localTracks.length > 0) {
-                const keys = new Set(existing.tracks.map(trackKey));
-                const missingLocal = localTracks.filter((t) => !keys.has(trackKey(t)));
-                if (missingLocal.length > 0) {
-                  mergedMap.set(lpl.id, {
-                    ...existing,
-                    tracks: [...existing.tracks, ...missingLocal],
-                  });
-                }
-              }
-            } else if (localTracks.length > 0 || lpl.name.trim().toLowerCase() === 'offline') {
-              mergedMap.set(lpl.id, lpl);
-            }
-          }
-          setPlaylists(Array.from(mergedMap.values()));
-        }
-
-        const localFavs = loadJsonStorage<MusicTrack[]>(FAVORITES_STORAGE_KEY, []);
-        if (cloudFavs.length === 0) {
-          for (const fav of localFavs.slice(0, 40)) {
-            await addCloudFavorite(user.uid, fav);
-          }
-          setFavorites(localFavs);
-        } else {
-          const cloudFavKeys = new Set(cloudFavs.map(trackKey));
-          const localOnlyFavs = localFavs.filter(
-            (f) => f.source === 'local' && !cloudFavKeys.has(trackKey(f))
-          );
-          setFavorites(localOnlyFavs.length > 0 ? [...cloudFavs, ...localOnlyFavs] : cloudFavs);
-        }
-
-        if (cloudHist.length > 0) {
-          setDownloadHistory(cloudHist);
-        }
-        showToast('Biblioteca sincronizada com a sua conta.');
-      } catch (err) {
-        console.error('Cloud sync error:', err);
-        showToast('Não foi possível sincronizar agora. Usando dados locais.');
-      } finally {
-        setSyncingCloud(false);
+      setAuthReady(true);
+      if (!user) {
+        knownCloudPlaylistIdsRef.current = new Set();
+        prefsExistInCloudRef.current = false;
+        lastSyncedPrefsJsonRef.current = '';
+        seededLocalForUidRef.current = null;
+        setInitialCloudReadyForUid(null);
+        setSyncStatus('idle');
       }
     });
     return unsub;
-  }, [showToast]);
+  }, []);
+
+  // Real-time + offline-persistent Firestore subscriptions for signed-in user
+  useEffect(() => {
+    if (!authReady || !authUser) return;
+    const uid = authUser.uid;
+
+    syncMetaRef.current = {
+      playlists: { fromCache: true, hasPendingWrites: false, ready: false },
+      favorites: { fromCache: true, hasPendingWrites: false, ready: false },
+      downloads: { fromCache: true, hasPendingWrites: false, ready: false },
+      recent: { fromCache: true, hasPendingWrites: false, ready: false },
+      prefs: { fromCache: true, hasPendingWrites: false, ready: false },
+    };
+    setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'syncing');
+
+    const markReadyAndUpdate = (
+      key: keyof typeof syncMetaRef.current,
+      meta: CloudSyncMeta
+    ) => {
+      syncMetaRef.current[key] = { ...meta, ready: true };
+      recomputeSyncStatus();
+      const allReady = Object.values(syncMetaRef.current).every((m) => m.ready);
+      if (allReady) {
+        setInitialCloudReadyForUid(uid);
+      }
+    };
+
+    const handleSubError = (err: unknown) => {
+      console.error('Cloud listener error:', err);
+      setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'idle');
+    };
+
+    const unsubPlaylists = subscribeCloudPlaylists(
+      uid,
+      ({ data: cloudPls, meta }) => {
+        knownCloudPlaylistIdsRef.current = new Set(cloudPls.map((p) => p.id));
+        if (cloudPls.length > 0 || !meta.fromCache) {
+          setPlaylists((prev) => {
+            const prevById = new Map(prev.map((p) => [p.id, p]));
+            const merged = new Map<string, Playlist>();
+            for (const cpl of cloudPls) {
+              const localMatch = prevById.get(cpl.id);
+              const localTracks = localMatch
+                ? localMatch.tracks.filter((t) => t.source === 'local')
+                : [];
+              const existingKeys = new Set(cpl.tracks.map(trackKey));
+              const missingLocal = localTracks.filter((t) => !existingKeys.has(trackKey(t)));
+              merged.set(cpl.id, {
+                ...cpl,
+                coverDataUrl: localMatch?.coverDataUrl ?? cpl.coverDataUrl ?? null,
+                tracks: missingLocal.length > 0 ? [...cpl.tracks, ...missingLocal] : cpl.tracks,
+              });
+            }
+            for (const lpl of prev) {
+              if (merged.has(lpl.id)) continue;
+              const hasLocalTracks = lpl.tracks.some((t) => t.source === 'local');
+              if (hasLocalTracks || lpl.name.trim().toLowerCase() === 'offline') {
+                merged.set(lpl.id, lpl);
+              }
+            }
+            return Array.from(merged.values());
+          });
+        }
+        markReadyAndUpdate('playlists', meta);
+      },
+      handleSubError
+    );
+
+    const unsubFavorites = subscribeCloudFavorites(
+      uid,
+      ({ data: cloudFavs, meta }) => {
+        if (cloudFavs.length > 0 || !meta.fromCache) {
+          setFavorites((prev) => {
+            const cloudKeys = new Set(cloudFavs.map(trackKey));
+            const localOnly = prev.filter((f) => f.source === 'local' && !cloudKeys.has(trackKey(f)));
+            return localOnly.length > 0 ? [...cloudFavs, ...localOnly] : cloudFavs;
+          });
+        }
+        markReadyAndUpdate('favorites', meta);
+      },
+      handleSubError
+    );
+
+    const unsubDownloads = subscribeCloudDownloads(
+      uid,
+      ({ data: cloudHist, meta }) => {
+        if (cloudHist.length > 0) {
+          setDownloadHistory(cloudHist);
+        }
+        markReadyAndUpdate('downloads', meta);
+      },
+      handleSubError
+    );
+
+    const unsubRecent = subscribeCloudRecentPlays(
+      uid,
+      ({ data: cloudRecent, meta }) => {
+        if (cloudRecent.length > 0 || !meta.fromCache) {
+          setRecentPlays((prev) => {
+            const cloudKeys = new Set(cloudRecent.map((e) => trackKey(e.track)));
+            const localOnly = prev.filter(
+              (e) => e.track.source === 'local' && !cloudKeys.has(trackKey(e.track))
+            );
+            const combined = [...cloudRecent, ...localOnly]
+              .sort((a, b) => b.playedAt.localeCompare(a.playedAt))
+              .slice(0, 100);
+            try {
+              localStorage.setItem(RECENT_PLAYS_KEY, JSON.stringify(combined));
+            } catch {}
+            return combined;
+          });
+        }
+        markReadyAndUpdate('recent', meta);
+      },
+      handleSubError
+    );
+
+    const unsubPrefs = subscribeCloudPreferences(
+      uid,
+      ({ data: cloudPrefs, meta }) => {
+        if (cloudPrefs) {
+          prefsExistInCloudRef.current = true;
+          const nextJson = serializePrefs(cloudPrefs);
+          if (nextJson !== lastSyncedPrefsJsonRef.current) {
+            lastSyncedPrefsJsonRef.current = nextJson;
+            setAccentTheme(cloudPrefs.accentTheme);
+            applyAccentTheme(cloudPrefs.accentTheme);
+            setVisualizerStyle(cloudPrefs.visualizerStyle);
+            try {
+              localStorage.setItem(VISUALIZER_STORAGE_KEY, cloudPrefs.visualizerStyle);
+            } catch {}
+            const nextAudio = {
+              eqPreset: cloudPrefs.eqPreset,
+              customEqGains: cloudPrefs.customEqGains,
+              preampDb: cloudPrefs.preampDb,
+              eqBypass: cloudPrefs.eqBypass,
+              skipSilence: cloudPrefs.skipSilence,
+            };
+            setAudioPrefs(nextAudio);
+            setExternalAudioPrefs(nextAudio);
+          }
+        }
+        markReadyAndUpdate('prefs', meta);
+      },
+      handleSubError
+    );
+
+    const handleOnline = () => {
+      setSyncStatus('syncing');
+      flushCloudSync().then((res) => {
+        if (res === 'synced') recomputeSyncStatus();
+        else setSyncStatus('pending');
+      });
+    };
+    const handleOffline = () => {
+      recomputeSyncStatus();
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    return () => {
+      unsubPlaylists();
+      unsubFavorites();
+      unsubDownloads();
+      unsubRecent();
+      unsubPrefs();
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [authReady, authUser, recomputeSyncStatus, serializePrefs]);
+
+  // One-time initial seed if a signed-in account has empty cloud collections
+  useEffect(() => {
+    if (!authUser || initialCloudReadyForUid !== authUser.uid) return;
+    if (seededLocalForUidRef.current === authUser.uid) return;
+    seededLocalForUidRef.current = authUser.uid;
+    const uid = authUser.uid;
+
+    const seedIfEmpty = async () => {
+      try {
+        if (knownCloudPlaylistIdsRef.current.size === 0) {
+          const localPls = loadJsonStorage<Playlist[]>(PLAYLISTS_STORAGE_KEY, []);
+          for (const pl of localPls.slice(0, 20)) {
+            if (pl.tracks.some((t) => t.source !== 'local') || pl.name.trim().toLowerCase() !== 'offline') {
+              await saveCloudPlaylist(uid, pl, false);
+              knownCloudPlaylistIdsRef.current.add(pl.id);
+            }
+          }
+        }
+        if (syncMetaRef.current.favorites.ready && favorites.length > 0 && !syncMetaRef.current.favorites.fromCache) {
+          const localFavs = loadJsonStorage<MusicTrack[]>(FAVORITES_STORAGE_KEY, []);
+          if (localFavs.length > 0 && favorites.every((f) => f.source === 'local')) {
+            for (const fav of localFavs.slice(0, 40)) {
+              await addCloudFavorite(uid, fav);
+            }
+          }
+        }
+        if (!prefsExistInCloudRef.current) {
+          const currentPrefs: Omit<CloudUserPreferences, 'updatedAt'> = {
+            accentTheme,
+            visualizerStyle,
+            ...audioPrefs,
+          };
+          lastSyncedPrefsJsonRef.current = serializePrefs(currentPrefs);
+          await saveCloudPreferences(uid, currentPrefs, false);
+          prefsExistInCloudRef.current = true;
+        }
+      } catch (err) {
+        console.warn('Initial cloud seed skipped:', err);
+      }
+    };
+    void seedIfEmpty();
+  }, [authUser, initialCloudReadyForUid, accentTheme, visualizerStyle, audioPrefs, favorites, serializePrefs]);
+
+  // Debounced preference sync to Firestore (works offline via IndexedDB queue)
+  useEffect(() => {
+    if (!authUser || initialCloudReadyForUid !== authUser.uid) return;
+    const currentPrefs: Omit<CloudUserPreferences, 'updatedAt'> = {
+      accentTheme,
+      visualizerStyle,
+      ...audioPrefs,
+    };
+    const nextJson = serializePrefs(currentPrefs);
+    if (nextJson === lastSyncedPrefsJsonRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      lastSyncedPrefsJsonRef.current = nextJson;
+      saveCloudPreferences(authUser.uid, currentPrefs, prefsExistInCloudRef.current)
+        .then(() => {
+          prefsExistInCloudRef.current = true;
+        })
+        .catch(() => {});
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [authUser, initialCloudReadyForUid, accentTheme, visualizerStyle, audioPrefs, serializePrefs]);
+
+  const handleManualSync = useCallback(async () => {
+    if (!authUser) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setSyncStatus('pending');
+      showToast('Você está offline. Suas alterações serão enviadas quando a internet voltar.');
+      return;
+    }
+    setSyncStatus('syncing');
+    const res = await flushCloudSync();
+    if (res === 'synced') {
+      setSyncStatus('synced');
+      showToast('Todos os dispositivos sincronizados!');
+    } else {
+      recomputeSyncStatus();
+      showToast('Sem conexão com o servidor. Dados salvos localmente neste aparelho.');
+    }
+  }, [authUser, recomputeSyncStatus, showToast]);
 
   const handleSignInGoogle = async () => {
     try {
       await signInWithPopup(auth, googleProvider);
+      showToast('Conta conectada! Sincronizando com seus outros dispositivos...');
     } catch {
       showToast('Login cancelado ou bloqueado pelo navegador.');
     }
@@ -471,49 +786,47 @@ export default function App() {
     } catch {}
   };
 
-  // Load genres
+  // Load genres (uses direct static fallback on GitHub Pages where /api/* does not exist)
   useEffect(() => {
+    if (isKnownStaticHost()) {
+      setGenres(CLIENT_GENRE_CATEGORIES);
+      return;
+    }
     fetch('/api/genres')
-      .then((r) => (r.ok ? r.json() : null))
+      .then(async (r) => {
+        const ctype = r.headers.get('content-type') || '';
+        if (!r.ok || !ctype.includes('application/json')) {
+          markBackendAvailable(false);
+          setGenres(CLIENT_GENRE_CATEGORIES);
+          return null;
+        }
+        markBackendAvailable(true);
+        return r.json();
+      })
       .then((data) => {
         if (data?.genres && Array.isArray(data.genres)) setGenres(data.genres);
       })
-      .catch(() => {});
+      .catch(() => {
+        markBackendAvailable(false);
+        setGenres(CLIENT_GENRE_CATEGORIES);
+      });
   }, []);
 
-  // Fetch catalog (initial or paginated)
+  // Fetch catalog (initial or paginated, with automatic direct browser fallback for static hosts)
   const fetchCatalog = useCallback(
     async (nextOffset = 0, append = false) => {
       if (append) setLoadingMore(true);
       else setLoading(true);
       setError(null);
 
-      try {
-        const params = new URLSearchParams();
-        if (selectedGenre !== 'all') params.set('genre', selectedGenre);
-        if (committedQuery.trim()) params.set('query', committedQuery.trim());
-        if (selectedYear !== 'all') params.set('year', selectedYear);
-        if (selectedDecade !== 'all') params.set('decade', selectedDecade);
-        if (selectedArtist !== 'all') params.set('artist', selectedArtist);
-        if (selectedSource !== 'all') params.set('source', selectedSource);
-        if (selectedDuration !== 'all') params.set('duration', selectedDuration);
-        const serverSort =
-          sortBy === 'title_asc' || sortBy === 'title_desc' || sortBy === 'genre_asc'
-            ? 'relevance'
-            : sortBy;
-        params.set('sort', serverSort);
-        params.set('offset', String(nextOffset));
-
-        const res = await fetch(`/api/catalog?${params.toString()}`);
-        if (!res.ok) {
-          const errBody = await res.json().catch(() => null);
-          throw new Error(errBody?.error || 'Falha ao carregar o catálogo.');
-        }
-        const data = await res.json();
-        const loaded: MusicTrack[] = Array.isArray(data?.tracks) ? data.tracks : [];
-        setHasMore(Boolean(data?.hasMore));
+      const applyResult = (
+        loaded: MusicTrack[],
+        nextHasMore: boolean,
+        artistsFacet: string[],
+        yearsFacet: number[]
+      ) => {
+        setHasMore(nextHasMore);
         setOffset(nextOffset);
-
         if (append) {
           setTracks((prev) => {
             const seen = new Set(prev.map(trackKey));
@@ -533,11 +846,74 @@ export default function App() {
           });
         } else {
           setTracks(loaded);
-          setAvailableArtists(Array.isArray(data?.facets?.artists) ? data.facets.artists : []);
-          setAvailableYears(Array.isArray(data?.facets?.years) ? data.facets.years : []);
+          setAvailableArtists(artistsFacet);
+          setAvailableYears(yearsFacet);
         }
+      };
+
+      const serverSort =
+        sortBy === 'title_asc' || sortBy === 'title_desc' || sortBy === 'genre_asc'
+          ? 'relevance'
+          : sortBy;
+
+      const runDirectCatalog = async () => {
+        const direct = await queryClientCatalog({
+          genre: selectedGenre,
+          query: committedQuery.trim(),
+          year: selectedYear,
+          decade: selectedDecade,
+          artist: selectedArtist,
+          source: selectedSource,
+          duration: selectedDuration,
+          sort: serverSort,
+          offset: nextOffset,
+        });
+        applyResult(direct.tracks, direct.hasMore, direct.facets.artists, direct.facets.years);
+      };
+
+      try {
+        if (isKnownStaticHost()) {
+          await runDirectCatalog();
+          return;
+        }
+
+        const params = new URLSearchParams();
+        if (selectedGenre !== 'all') params.set('genre', selectedGenre);
+        if (committedQuery.trim()) params.set('query', committedQuery.trim());
+        if (selectedYear !== 'all') params.set('year', selectedYear);
+        if (selectedDecade !== 'all') params.set('decade', selectedDecade);
+        if (selectedArtist !== 'all') params.set('artist', selectedArtist);
+        if (selectedSource !== 'all') params.set('source', selectedSource);
+        if (selectedDuration !== 'all') params.set('duration', selectedDuration);
+        params.set('sort', serverSort);
+        params.set('offset', String(nextOffset));
+
+        const res = await fetch(`/api/catalog?${params.toString()}`);
+        const ctype = res.headers.get('content-type') || '';
+        if (res.status === 404 || !ctype.includes('application/json')) {
+          markBackendAvailable(false);
+          await runDirectCatalog();
+          return;
+        }
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => null);
+          throw new Error(errBody?.error || 'Falha ao carregar o catálogo.');
+        }
+        markBackendAvailable(true);
+        const data = await res.json();
+        const loaded: MusicTrack[] = Array.isArray(data?.tracks) ? data.tracks : [];
+        applyResult(
+          loaded,
+          Boolean(data?.hasMore),
+          Array.isArray(data?.facets?.artists) ? data.facets.artists : [],
+          Array.isArray(data?.facets?.years) ? data.facets.years : []
+        );
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Erro ao conectar ao servidor de músicas.');
+        try {
+          await runDirectCatalog();
+        } catch {
+          setError(err instanceof Error ? err.message : 'Erro ao conectar ao servidor de músicas.');
+        }
       } finally {
         setLoading(false);
         setLoadingMore(false);
@@ -560,13 +936,47 @@ export default function App() {
     if (!trimmed) return;
     setYtLoading(true);
     setYtError(null);
+    setYtNeedsAuth(false);
     setYtQuery(trimmed);
+
+    // Allow pasting any YouTube URL or 11-char video ID directly (works 100% offline from backend!)
+    const directVideoId = extractYouTubeVideoId(trimmed);
+    if (directVideoId) {
+      const directTrack = buildDirectYouTubeTrack(directVideoId);
+      setYtResults([directTrack]);
+      setYtLoading(false);
+      return;
+    }
+
+    const tryOAuthFallback = async (): Promise<boolean> => {
+      const token = getCachedYouTubeToken();
+      if (!token) {
+        setYtNeedsAuth(true);
+        return false;
+      }
+      const oauthTracks = await searchYouTubeViaOAuth(trimmed, token, 20);
+      setYtResults(oauthTracks);
+      return true;
+    };
+
     try {
+      if (isKnownStaticHost()) {
+        await tryOAuthFallback();
+        return;
+      }
+
       const res = await fetch(`/api/youtube/search?query=${encodeURIComponent(trimmed)}`);
+      const ctype = res.headers.get('content-type') || '';
+      if (res.status === 404 || !ctype.includes('application/json')) {
+        markBackendAvailable(false);
+        await tryOAuthFallback();
+        return;
+      }
       if (!res.ok) {
         const body = await res.json().catch(() => null);
         throw new Error(body?.error || 'Falha ao pesquisar no YouTube.');
       }
+      markBackendAvailable(true);
       const data = await res.json();
       setYtResults(Array.isArray(data?.tracks) ? data.tracks : []);
     } catch (err) {
@@ -576,10 +986,32 @@ export default function App() {
     }
   }, []);
 
+  const handleConnectYouTubeSearch = useCallback(async () => {
+    setYtLoading(true);
+    setYtError(null);
+    try {
+      const { accessToken } = await requestYouTubeAccessToken(false);
+      const queryToRun = (ytQuery || 'Djavan oficial').trim();
+      setYtNeedsAuth(false);
+      const tracksFound = await searchYouTubeViaOAuth(queryToRun, accessToken, 20);
+      setYtResults(tracksFound);
+    } catch (err) {
+      setYtError(
+        err instanceof Error ? err.message : 'Não foi possível autorizar a busca no YouTube.'
+      );
+    } finally {
+      setYtLoading(false);
+    }
+  }, [ytQuery]);
+
   // Load initial curated original YouTube tracks when opening the YouTube tab for the first time
   useEffect(() => {
     if (activeSection === 'youtube' && ytResults.length === 0 && !ytLoading && !ytQuery) {
-      runYouTubeSearch('Djavan oficial');
+      if (isKnownStaticHost() && !getCachedYouTubeToken()) {
+        setYtNeedsAuth(true);
+      } else {
+        runYouTubeSearch('Djavan oficial');
+      }
     }
   }, [activeSection, ytResults.length, ytLoading, ytQuery, runYouTubeSearch]);
 
@@ -596,15 +1028,33 @@ export default function App() {
     setArtistQuery(trimmed);
     setArtistSearched(trimmed);
     try {
+      if (isKnownStaticHost()) {
+        const direct = await searchClientArtistMp3Tracks(trimmed);
+        setArtistResults(direct);
+        return;
+      }
       const res = await fetch(`/api/artists/search?query=${encodeURIComponent(trimmed)}`);
+      const ctype = res.headers.get('content-type') || '';
+      if (res.status === 404 || !ctype.includes('application/json')) {
+        markBackendAvailable(false);
+        const direct = await searchClientArtistMp3Tracks(trimmed);
+        setArtistResults(direct);
+        return;
+      }
       if (!res.ok) {
         const body = await res.json().catch(() => null);
         throw new Error(body?.error || 'Falha ao buscar MP3s deste artista.');
       }
+      markBackendAvailable(true);
       const data = await res.json();
       setArtistResults(Array.isArray(data?.tracks) ? data.tracks : []);
     } catch (err) {
-      setArtistError(err instanceof Error ? err.message : 'Erro ao consultar o acervo de MP3.');
+      try {
+        const direct = await searchClientArtistMp3Tracks(trimmed);
+        setArtistResults(direct);
+      } catch {
+        setArtistError(err instanceof Error ? err.message : 'Erro ao consultar o acervo de MP3.');
+      }
     } finally {
       setArtistLoading(false);
     }
@@ -932,9 +1382,12 @@ export default function App() {
         setExpandPlayerTick((n) => n + 1);
         setPlayCounts((prev) => incrementPlayCount(trackKey(track), prev));
         setRecentPlays((prev) => recordRecentPlay(track, prev));
+        if (authUser && track.source !== 'local') {
+          upsertCloudRecentPlay(authUser.uid, track).catch(() => {});
+        }
       }
     },
-    [currentTrack, isPlaying, playQueue.length, activeSection, activePlaylist, favorites, tracks]
+    [currentTrack, isPlaying, playQueue.length, activeSection, activePlaylist, favorites, tracks, authUser]
   );
 
   const handlePlayStep = useCallback(
@@ -1067,7 +1520,12 @@ export default function App() {
       }
 
       if (authUser && addedCount > 0) {
-        saveCloudPlaylist(authUser.uid, savedPlaylist, !isNewPlaylist).catch(() => {});
+        const existsInCloud = !isNewPlaylist && knownCloudPlaylistIdsRef.current.has(savedPlaylist.id);
+        saveCloudPlaylist(authUser.uid, savedPlaylist, existsInCloud)
+          .then(() => {
+            knownCloudPlaylistIdsRef.current.add(savedPlaylist.id);
+          })
+          .catch(() => {});
       }
 
       return { playlistName: resolvedName, added: addedCount };
@@ -1354,12 +1812,19 @@ export default function App() {
         tracks: list,
       };
       setPlaylists((prev) => [newPl, ...prev]);
+      if (authUser) {
+        saveCloudPlaylist(authUser.uid, newPl, false)
+          .then(() => {
+            knownCloudPlaylistIdsRef.current.add(newPl.id);
+          })
+          .catch(() => {});
+      }
       setActivePlaylistId(newPl.id);
       setActiveSection('playlist');
       setActiveSmartId(null);
       showToast(`Playlist "${name}" salva com ${list.length} músicas!`);
     },
-    [showToast]
+    [authUser, showToast]
   );
 
   const filteredRecentPlays = useMemo(() => {
@@ -1370,10 +1835,13 @@ export default function App() {
   }, [recentPlays, recentQuery, recentSort]);
 
   const handleClearRecentPlays = useCallback(() => {
+    if (authUser && recentPlays.length > 0) {
+      clearCloudRecentPlays(authUser.uid, recentPlays).catch(() => {});
+    }
     clearRecentPlaysStorage();
     setRecentPlays([]);
     showToast('Histórico de reprodução limpo.');
-  }, [showToast]);
+  }, [authUser, recentPlays, showToast]);
 
   const handleUpdatePlaylistCover = useCallback(
     async (playlistId: string, file: File) => {
@@ -1746,7 +2214,13 @@ export default function App() {
         tracks: initialTracks,
       };
       setPlaylists((prev) => [newPl, ...prev]);
-      if (authUser) saveCloudPlaylist(authUser.uid, newPl, false).catch(() => {});
+      if (authUser) {
+        saveCloudPlaylist(authUser.uid, newPl, false)
+          .then(() => {
+            knownCloudPlaylistIdsRef.current.add(newPl.id);
+          })
+          .catch(() => {});
+      }
       showToast(
         initialTracks.length > 0
           ? `Playlist "${name}" criada com ${initialTracks.length} faixa(s).`
@@ -1770,7 +2244,13 @@ export default function App() {
           return;
         }
         setPlaylists((prev) => [imported, ...prev]);
-        if (authUser) saveCloudPlaylist(authUser.uid, imported, false).catch(() => {});
+        if (authUser) {
+          saveCloudPlaylist(authUser.uid, imported, false)
+            .then(() => {
+              knownCloudPlaylistIdsRef.current.add(imported.id);
+            })
+            .catch(() => {});
+        }
         setActivePlaylistId(imported.id);
         setActiveSection('playlist');
         showToast(`Playlist "${imported.name}" importada (${imported.tracks.length} faixas).`);
@@ -1802,7 +2282,13 @@ export default function App() {
         })
       );
       if (updatedPl && authUser && addedCount > 0) {
-        saveCloudPlaylist(authUser.uid, updatedPl, true).catch(() => {});
+        const target = updatedPl as Playlist;
+        const existsInCloud = knownCloudPlaylistIdsRef.current.has(target.id);
+        saveCloudPlaylist(authUser.uid, target, existsInCloud)
+          .then(() => {
+            knownCloudPlaylistIdsRef.current.add(target.id);
+          })
+          .catch(() => {});
       }
       if (addedCount > 0) {
         showToast(`${addedCount} música(s) adicionada(s) em "${plName}".`);
@@ -1828,7 +2314,9 @@ export default function App() {
         })
       );
       if (updatedPl && authUser) {
-        saveCloudPlaylist(authUser.uid, updatedPl, true).catch(() => {});
+        const target = updatedPl as Playlist;
+        const existsInCloud = knownCloudPlaylistIdsRef.current.has(target.id);
+        saveCloudPlaylist(authUser.uid, target, existsInCloud).catch(() => {});
       }
     },
     [authUser]
@@ -1850,7 +2338,9 @@ export default function App() {
         })
       );
       if (updatedPl && authUser) {
-        saveCloudPlaylist(authUser.uid, updatedPl, true).catch(() => {});
+        const target = updatedPl as Playlist;
+        const existsInCloud = knownCloudPlaylistIdsRef.current.has(target.id);
+        saveCloudPlaylist(authUser.uid, target, existsInCloud).catch(() => {});
       }
     },
     [authUser]
@@ -1860,6 +2350,7 @@ export default function App() {
     (playlistId: string) => {
       const target = playlists.find((p) => p.id === playlistId);
       setPlaylists((prev) => prev.filter((p) => p.id !== playlistId));
+      knownCloudPlaylistIdsRef.current.delete(playlistId);
       if (authUser) deleteCloudPlaylist(authUser.uid, playlistId).catch(() => {});
       if (activePlaylistId === playlistId) {
         setActivePlaylistId(null);
@@ -1882,7 +2373,11 @@ export default function App() {
           return updatedPl;
         })
       );
-      if (updatedPl && authUser) saveCloudPlaylist(authUser.uid, updatedPl, true).catch(() => {});
+      if (updatedPl && authUser) {
+        const target = updatedPl as Playlist;
+        const existsInCloud = knownCloudPlaylistIdsRef.current.has(target.id);
+        saveCloudPlaylist(authUser.uid, target, existsInCloud).catch(() => {});
+      }
       setEditingPlaylistName(false);
     },
     [authUser]
@@ -1931,7 +2426,8 @@ export default function App() {
         }}
         isOpenMobile={mobileMenuOpen}
         user={authUser}
-        syncingCloud={syncingCloud}
+        syncStatus={syncStatus}
+        onManualSync={handleManualSync}
         onCloseMobile={() => setMobileMenuOpen(false)}
         onNavigate={(sec) => {
           setActiveSection(sec);
@@ -2255,6 +2751,25 @@ export default function App() {
                   </div>
                 )}
 
+                {!ytLoading && ytNeedsAuth && !ytError && (
+                  <div className="rounded-xl border border-white/[0.12] bg-[#0B0D12] px-6 py-10 text-center space-y-3">
+                    <p className="text-sm font-semibold text-white">
+                      Conecte sua conta do YouTube para pesquisar neste endereço
+                    </p>
+                    <p className="mx-auto max-w-md text-xs text-[#9CA3AF]">
+                      Nesta versão publicada (sem servidor próprio), a busca por nome usa a API oficial do YouTube via sua conta Google — ou cole qualquer link/ID de vídeo na barra acima para tocar direto.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleConnectYouTubeSearch}
+                      className="inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                    >
+                      <Youtube className="h-4 w-4" />
+                      Conectar YouTube para buscar
+                    </button>
+                  </div>
+                )}
+
                 {!ytLoading && ytError && (
                   <div className="rounded-xl border border-red-500/25 bg-red-500/10 px-6 py-10 text-center space-y-3">
                     <p className="text-sm font-medium text-red-200">{ytError}</p>
@@ -2268,7 +2783,7 @@ export default function App() {
                   </div>
                 )}
 
-                {!ytLoading && !ytError && ytResults.length === 0 && (
+                {!ytLoading && !ytError && !ytNeedsAuth && ytResults.length === 0 && (
                   <div className="rounded-xl border border-dashed border-white/[0.12] px-6 py-14 text-center">
                     <p className="text-sm text-[#9CA3AF]">
                       Nenhum resultado original encontrado. Tente outro nome de artista ou música.
@@ -2489,7 +3004,7 @@ export default function App() {
                       Ouvidas recentemente
                     </h1>
                     <p className="mt-1 text-xs text-[#9CA3AF]">
-                      <span className="font-mono tabular-nums">{recentPlays.length}</span> música(s) tocada(s) por último neste aparelho
+                      <span className="font-mono tabular-nums">{recentPlays.length}</span> música(s) tocada(s) por último{authUser ? ' · sincronizado na sua conta' : ' neste aparelho'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -3891,6 +4406,11 @@ export default function App() {
           lastSavedPlaybackTimeRef.current = 0;
           setCurrentTrack(t);
           setIsPlaying(true);
+          setPlayCounts((prev) => incrementPlayCount(trackKey(t), prev));
+          setRecentPlays((prev) => recordRecentPlay(t, prev));
+          if (authUser && t.source !== 'local') {
+            upsertCloudRecentPlay(authUser.uid, t).catch(() => {});
+          }
         }}
         onPlayNext={handlePlayNextInQueue}
         onRemoveFromQueue={handleRemoveFromQueue}
@@ -3901,6 +4421,22 @@ export default function App() {
         autoExpandSignal={expandPlayerTick}
         initialResumeTime={resumeTime}
         onPlaybackSnapshot={handlePlaybackSnapshot}
+        accentTheme={accentTheme}
+        onChangeAccentTheme={(id) => {
+          setAccentTheme(id);
+          applyAccentTheme(id);
+        }}
+        visualizerStyle={visualizerStyle}
+        onChangeVisualizerStyle={(style) => {
+          setVisualizerStyle(style);
+          try {
+            localStorage.setItem(VISUALIZER_STORAGE_KEY, style);
+          } catch {}
+        }}
+        externalAudioPrefs={externalAudioPrefs}
+        onChangeAudioPrefs={(patch) => {
+          setAudioPrefs((prev) => ({ ...prev, ...patch }));
+        }}
       />
 
       {/* Modals */}

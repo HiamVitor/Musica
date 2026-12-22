@@ -4,13 +4,53 @@ import {
   doc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
   where,
+  writeBatch,
+  type DocumentSnapshot,
+  type QuerySnapshot,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import type { DownloadHistoryEntry, MusicTrack, Playlist, TrackSource } from '../types.ts';
+import type { AccentThemeId } from '../utils/accentTheme.ts';
+import type { VisualizerStyle } from '../components/CircularVisualizer.tsx';
+import {
+  DEFAULT_CUSTOM_EQ,
+  EQ_MAX_DB,
+  EQ_MIN_DB,
+  PREAMP_MAX_DB,
+  PREAMP_MIN_DB,
+  type EqGains,
+  type EqPreset,
+} from '../utils/equalizer.ts';
+import type { RecentPlayEntry } from '../utils/recentPlays.ts';
 import { OperationType, db, handleFirestoreError } from './config.ts';
+
+export interface CloudSyncMeta {
+  fromCache: boolean;
+  hasPendingWrites: boolean;
+}
+
+export interface CloudUserPreferences {
+  accentTheme: AccentThemeId;
+  visualizerStyle: VisualizerStyle;
+  eqPreset: EqPreset;
+  customEqGains: EqGains;
+  preampDb: number;
+  eqBypass: boolean;
+  skipSilence: boolean;
+  updatedAt: string;
+}
+
+export interface CloudSnapshotResult<T> {
+  data: T;
+  meta: CloudSyncMeta;
+}
+
+export type CloudErrorCallback = (error: unknown) => void;
 
 function toSafeDocId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120) || `id_${Date.now()}`;
@@ -19,6 +59,56 @@ function toSafeDocId(raw: string): string {
 function normalizeSource(raw: unknown): TrackSource {
   if (raw === 'archive' || raw === 'youtube') return raw;
   return 'audius';
+}
+
+function normalizeAccentTheme(raw: unknown): AccentThemeId {
+  if (
+    raw === 'royal' ||
+    raw === 'ruby' ||
+    raw === 'emerald' ||
+    raw === 'purple' ||
+    raw === 'white'
+  ) {
+    return raw;
+  }
+  return 'royal';
+}
+
+function normalizeVisualizerStyle(raw: unknown): VisualizerStyle {
+  if (raw === 'disc' || raw === 'wave' || raw === 'pulse' || raw === 'bars') {
+    return raw;
+  }
+  return 'disc';
+}
+
+function normalizeEqPreset(raw: unknown): EqPreset {
+  if (
+    raw === 'normal' ||
+    raw === 'bass' ||
+    raw === 'vocal' ||
+    raw === 'rock' ||
+    raw === 'electronic' ||
+    raw === 'custom'
+  ) {
+    return raw;
+  }
+  return 'normal';
+}
+
+function normalizeEqGains(raw: unknown): EqGains {
+  if (Array.isArray(raw) && raw.length === 6) {
+    const cleaned = raw.map((v) => {
+      const n = typeof v === 'number' && Number.isFinite(v) ? v : 0;
+      return Math.max(EQ_MIN_DB, Math.min(EQ_MAX_DB, Math.round(n * 2) / 2));
+    });
+    return cleaned as EqGains;
+  }
+  return [...DEFAULT_CUSTOM_EQ] as EqGains;
+}
+
+function normalizePreamp(raw: unknown): number {
+  const n = typeof raw === 'number' && Number.isFinite(raw) ? raw : 0;
+  return Math.max(PREAMP_MIN_DB, Math.min(PREAMP_MAX_DB, Math.round(n * 2) / 2));
 }
 
 function toCompactTrack(track: MusicTrack): Record<string, string | number> {
@@ -35,7 +125,7 @@ function toCompactTrack(track: MusicTrack): Record<string, string | number> {
   if (typeof track.year === 'number' && track.year >= 1900 && track.year <= 2030) {
     out.year = Math.round(track.year);
   }
-  if (track.artworkUrl && !track.artworkUrl.startsWith('blob:')) {
+  if (track.artworkUrl && !track.artworkUrl.startsWith('blob:') && !track.artworkUrl.startsWith('data:')) {
     out.artworkUrl = String(track.artworkUrl).slice(0, 300);
   }
   if (track.archiveFile) out.archiveFile = String(track.archiveFile).slice(0, 240);
@@ -70,17 +160,23 @@ function fromCompactTrack(raw: Record<string, unknown>): MusicTrack {
   };
 }
 
-export async function loadCloudPlaylists(uid: string): Promise<Playlist[]> {
-  const path = `users/${uid}/playlists`;
-  try {
-    const q = query(collection(db, path), where('ownerId', '==', uid), limit(50));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => {
+function extractMeta(snap: QuerySnapshot | DocumentSnapshot): CloudSyncMeta {
+  return {
+    fromCache: snap.metadata.fromCache,
+    hasPendingWrites: snap.metadata.hasPendingWrites,
+  };
+}
+
+function mapPlaylistSnap(snap: QuerySnapshot): Playlist[] {
+  return snap.docs
+    .map((d) => {
       const data = d.data();
       const tracks = Array.isArray(data.tracks)
         ? data.tracks.map((t) => fromCompactTrack(t as Record<string, unknown>))
         : [];
-      const created = data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : new Date().toISOString();
+      const created = data.createdAt?.toDate
+        ? data.createdAt.toDate().toISOString()
+        : new Date().toISOString();
       const updated = data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : created;
       return {
         id: d.id,
@@ -90,13 +186,186 @@ export async function loadCloudPlaylists(uid: string): Promise<Playlist[]> {
         updatedAt: updated,
         tracks,
       };
-    });
+    })
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+function mapFavoriteSnap(snap: QuerySnapshot): MusicTrack[] {
+  return snap.docs.map((d) => {
+    const data = d.data();
+    return fromCompactTrack({ ...data, id: data.trackId });
+  });
+}
+
+function mapDownloadSnap(snap: QuerySnapshot): DownloadHistoryEntry[] {
+  return snap.docs
+    .map((d) => {
+      const data = d.data();
+      const downloadedAt = data.downloadedAt?.toDate
+        ? data.downloadedAt.toDate().toISOString()
+        : new Date().toISOString();
+      return {
+        id: d.id,
+        trackId: String(data.trackId || ''),
+        source: normalizeSource(data.source),
+        title: String(data.title || ''),
+        artist: String(data.artist || ''),
+        genre: String(data.genre || 'Geral'),
+        format: data.format === 'ZIP' ? 'ZIP' : 'MP3',
+        downloadedAt,
+      } as DownloadHistoryEntry;
+    })
+    .sort((a, b) => b.downloadedAt.localeCompare(a.downloadedAt));
+}
+
+function mapRecentPlaysSnap(snap: QuerySnapshot): RecentPlayEntry[] {
+  return snap.docs
+    .map((d) => {
+      const data = d.data();
+      const playedAt = data.playedAt?.toDate
+        ? data.playedAt.toDate().toISOString()
+        : new Date().toISOString();
+      return {
+        track: fromCompactTrack({ ...data, id: data.trackId }),
+        playedAt,
+      };
+    })
+    .sort((a, b) => b.playedAt.localeCompare(a.playedAt));
+}
+
+function mapPreferencesSnap(snap: DocumentSnapshot): CloudUserPreferences | null {
+  if (!snap.exists()) return null;
+  const data = snap.data();
+  const updatedAt = data.updatedAt?.toDate
+    ? data.updatedAt.toDate().toISOString()
+    : new Date().toISOString();
+  return {
+    accentTheme: normalizeAccentTheme(data.accentTheme),
+    visualizerStyle: normalizeVisualizerStyle(data.visualizerStyle),
+    eqPreset: normalizeEqPreset(data.eqPreset),
+    customEqGains: normalizeEqGains(data.customEqGains),
+    preampDb: normalizePreamp(data.preampDb),
+    eqBypass: Boolean(data.eqBypass),
+    skipSilence: Boolean(data.skipSilence),
+    updatedAt,
+  };
+}
+
+export function subscribeCloudPlaylists(
+  uid: string,
+  onData: (result: CloudSnapshotResult<Playlist[]>) => void,
+  onError?: CloudErrorCallback
+): Unsubscribe {
+  const path = `users/${uid}/playlists`;
+  const q = query(collection(db, path), where('ownerId', '==', uid), limit(50));
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      onData({ data: mapPlaylistSnap(snap), meta: extractMeta(snap) });
+    },
+    (err) => {
+      onError?.(err);
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeCloudFavorites(
+  uid: string,
+  onData: (result: CloudSnapshotResult<MusicTrack[]>) => void,
+  onError?: CloudErrorCallback
+): Unsubscribe {
+  const path = `users/${uid}/favorites`;
+  const q = query(collection(db, path), where('ownerId', '==', uid), limit(100));
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      onData({ data: mapFavoriteSnap(snap), meta: extractMeta(snap) });
+    },
+    (err) => {
+      onError?.(err);
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeCloudDownloads(
+  uid: string,
+  onData: (result: CloudSnapshotResult<DownloadHistoryEntry[]>) => void,
+  onError?: CloudErrorCallback
+): Unsubscribe {
+  const path = `users/${uid}/downloads`;
+  const q = query(collection(db, path), where('ownerId', '==', uid), limit(100));
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      onData({ data: mapDownloadSnap(snap), meta: extractMeta(snap) });
+    },
+    (err) => {
+      onError?.(err);
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeCloudRecentPlays(
+  uid: string,
+  onData: (result: CloudSnapshotResult<RecentPlayEntry[]>) => void,
+  onError?: CloudErrorCallback
+): Unsubscribe {
+  const path = `users/${uid}/recentPlays`;
+  const q = query(collection(db, path), where('ownerId', '==', uid), limit(100));
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snap) => {
+      onData({ data: mapRecentPlaysSnap(snap), meta: extractMeta(snap) });
+    },
+    (err) => {
+      onError?.(err);
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeCloudPreferences(
+  uid: string,
+  onData: (result: CloudSnapshotResult<CloudUserPreferences | null>) => void,
+  onError?: CloudErrorCallback
+): Unsubscribe {
+  const path = `users/${uid}/preferences/main`;
+  return onSnapshot(
+    doc(db, `users/${uid}/preferences`, 'main'),
+    { includeMetadataChanges: true },
+    (snap) => {
+      onData({ data: mapPreferencesSnap(snap), meta: extractMeta(snap) });
+    },
+    (err) => {
+      onError?.(err);
+      handleFirestoreError(err, OperationType.GET, path);
+    }
+  );
+}
+
+export async function loadCloudPlaylists(uid: string): Promise<Playlist[]> {
+  const path = `users/${uid}/playlists`;
+  try {
+    const q = query(collection(db, path), where('ownerId', '==', uid), limit(50));
+    const snap = await getDocs(q);
+    return mapPlaylistSnap(snap);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
 }
 
-export async function saveCloudPlaylist(uid: string, playlist: Playlist, isUpdate = false): Promise<void> {
+export async function saveCloudPlaylist(
+  uid: string,
+  playlist: Playlist,
+  isUpdate = false
+): Promise<void> {
   const safeId = toSafeDocId(playlist.id);
   const path = `users/${uid}/playlists/${safeId}`;
   const tracksBounded = playlist.tracks
@@ -147,10 +416,7 @@ export async function loadCloudFavorites(uid: string): Promise<MusicTrack[]> {
   try {
     const q = query(collection(db, path), where('ownerId', '==', uid), limit(100));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return fromCompactTrack({ ...data, id: data.trackId });
-    });
+    return mapFavoriteSnap(snap);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -175,7 +441,9 @@ export async function addCloudFavorite(uid: string, track: MusicTrack): Promise<
   if (typeof track.year === 'number' && track.year >= 1900 && track.year <= 2030) {
     payload.year = Math.round(track.year);
   }
-  if (track.artworkUrl) payload.artworkUrl = String(track.artworkUrl).slice(0, 300);
+  if (track.artworkUrl && !track.artworkUrl.startsWith('blob:') && !track.artworkUrl.startsWith('data:')) {
+    payload.artworkUrl = String(track.artworkUrl).slice(0, 300);
+  }
   if (track.archiveFile) payload.archiveFile = String(track.archiveFile).slice(0, 240);
 
   try {
@@ -185,7 +453,10 @@ export async function addCloudFavorite(uid: string, track: MusicTrack): Promise<
   }
 }
 
-export async function removeCloudFavorite(uid: string, track: Pick<MusicTrack, 'source' | 'id'>): Promise<void> {
+export async function removeCloudFavorite(
+  uid: string,
+  track: Pick<MusicTrack, 'source' | 'id'>
+): Promise<void> {
   const favId = toSafeDocId(`${track.source}_${track.id}`);
   const path = `users/${uid}/favorites/${favId}`;
   try {
@@ -200,30 +471,16 @@ export async function loadCloudDownloads(uid: string): Promise<DownloadHistoryEn
   try {
     const q = query(collection(db, path), where('ownerId', '==', uid), limit(100));
     const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => {
-        const data = d.data();
-        const downloadedAt = data.downloadedAt?.toDate
-          ? data.downloadedAt.toDate().toISOString()
-          : new Date().toISOString();
-        return {
-          id: d.id,
-          trackId: String(data.trackId || ''),
-          source: normalizeSource(data.source),
-          title: String(data.title || ''),
-          artist: String(data.artist || ''),
-          genre: String(data.genre || 'Geral'),
-          format: data.format === 'ZIP' ? 'ZIP' : 'MP3',
-          downloadedAt,
-        } as DownloadHistoryEntry;
-      })
-      .sort((a, b) => b.downloadedAt.localeCompare(a.downloadedAt));
+    return mapDownloadSnap(snap);
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
   }
 }
 
-export async function addCloudDownload(uid: string, entry: DownloadHistoryEntry): Promise<void> {
+export async function addCloudDownload(
+  uid: string,
+  entry: DownloadHistoryEntry
+): Promise<void> {
   if (entry.source === 'local') return;
   const docId = toSafeDocId(entry.id);
   const path = `users/${uid}/downloads/${docId}`;
@@ -240,5 +497,84 @@ export async function addCloudDownload(uid: string, entry: DownloadHistoryEntry)
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function upsertCloudRecentPlay(uid: string, track: MusicTrack): Promise<void> {
+  if (track.source === 'local') return;
+  const docId = toSafeDocId(`${track.source}_${track.id}`);
+  const path = `users/${uid}/recentPlays/${docId}`;
+  const payload: Record<string, unknown> = {
+    ownerId: uid,
+    trackId: String(track.id).slice(0, 120),
+    source: normalizeSource(track.source),
+    title: String(track.title || 'Sem título').slice(0, 180),
+    artist: String(track.artist || 'Artista Independente').slice(0, 120),
+    album: String(track.album || '').slice(0, 180),
+    genre: String(track.genre || 'Geral').slice(0, 80),
+    duration: Math.max(0, Math.min(7200, Math.round(track.duration || 0))),
+    bitrateLabel: String(track.bitrateLabel || 'MP3 320 kbps').slice(0, 40),
+    playedAt: serverTimestamp(),
+  };
+  if (typeof track.year === 'number' && track.year >= 1900 && track.year <= 2030) {
+    payload.year = Math.round(track.year);
+  }
+  if (track.artworkUrl && !track.artworkUrl.startsWith('blob:') && !track.artworkUrl.startsWith('data:')) {
+    payload.artworkUrl = String(track.artworkUrl).slice(0, 300);
+  }
+  if (track.archiveFile) payload.archiveFile = String(track.archiveFile).slice(0, 240);
+  try {
+    await setDoc(doc(db, `users/${uid}/recentPlays`, docId), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function clearCloudRecentPlays(
+  uid: string,
+  entries: RecentPlayEntry[]
+): Promise<void> {
+  const nonLocal = entries.filter((e) => e.track.source !== 'local').slice(0, 100);
+  if (nonLocal.length === 0) return;
+  const path = `users/${uid}/recentPlays`;
+  try {
+    const batch = writeBatch(db);
+    for (const entry of nonLocal) {
+      const docId = toSafeDocId(`${entry.track.source}_${entry.track.id}`);
+      batch.delete(doc(db, path, docId));
+    }
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function saveCloudPreferences(
+  uid: string,
+  prefs: Omit<CloudUserPreferences, 'updatedAt'>,
+  existsInCloud = false
+): Promise<void> {
+  const path = `users/${uid}/preferences/main`;
+  const payload = {
+    accentTheme: normalizeAccentTheme(prefs.accentTheme),
+    visualizerStyle: normalizeVisualizerStyle(prefs.visualizerStyle),
+    eqPreset: normalizeEqPreset(prefs.eqPreset),
+    customEqGains: normalizeEqGains(prefs.customEqGains),
+    preampDb: normalizePreamp(prefs.preampDb),
+    eqBypass: Boolean(prefs.eqBypass),
+    skipSilence: Boolean(prefs.skipSilence),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    if (existsInCloud) {
+      await setDoc(doc(db, `users/${uid}/preferences`, 'main'), payload, { merge: true });
+    } else {
+      await setDoc(doc(db, `users/${uid}/preferences`, 'main'), {
+        ownerId: uid,
+        ...payload,
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, existsInCloud ? OperationType.UPDATE : OperationType.CREATE, path);
   }
 }
