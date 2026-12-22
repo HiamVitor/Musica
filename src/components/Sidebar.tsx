@@ -14,6 +14,7 @@ import {
   Loader2,
   LogIn,
   LogOut,
+  Menu,
   Plus,
   RefreshCw,
   Sparkles,
@@ -49,6 +50,7 @@ interface SidebarProps {
   user: User | null;
   syncStatus: CloudSyncStatus;
   onManualSync?: () => void;
+  onOpenMobile?: () => void;
   onCloseMobile: () => void;
   onNavigate: (section: ActiveSection) => void;
   onSelectPlaylist: (playlistId: string) => void;
@@ -83,6 +85,7 @@ export function Sidebar({
   user,
   syncStatus,
   onManualSync,
+  onOpenMobile,
   onCloseMobile,
   onNavigate,
   onSelectPlaylist,
@@ -462,8 +465,181 @@ export function Sidebar({
     </div>
   );
 
+  const tabletRail = (
+    <aside
+      aria-label="Navegação lateral compacta"
+      className="hidden md:fixed md:inset-y-0 md:left-0 md:z-30 md:flex md:w-[72px] md:flex-col md:items-center md:justify-between md:border-r md:border-white/[0.08] md:bg-[#0B0D12] md:py-3.5 md:pt-[max(0.875rem,env(safe-area-inset-top))] md:pb-[max(0.875rem,env(safe-area-inset-bottom))] lg:hidden"
+    >
+      <div className="flex flex-col items-center gap-2">
+        <button
+          type="button"
+          onClick={() => onNavigate('catalogo')}
+          title="Acervo Sonoro"
+          aria-label="Acervo Sonoro - Início"
+          className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#2563EB]/18 font-display text-sm font-bold tracking-tight text-[#60A5FA] hover:bg-[#2563EB] hover:text-white transition-colors"
+        >
+          AS
+        </button>
+
+        {onOpenMobile && (
+          <button
+            type="button"
+            onClick={onOpenMobile}
+            title="Abrir menu completo e playlists"
+            aria-label="Abrir menu completo e playlists"
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white transition-colors"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
+        )}
+
+        <div className="my-1 h-px w-8 bg-white/[0.08]" />
+
+        {EXPLORE_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = activeSection === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onNavigate(item.id)}
+              title={item.label}
+              aria-label={item.label}
+              aria-current={active ? 'page' : undefined}
+              className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
+                active
+                  ? 'bg-[#2563EB]/15 text-[#60A5FA]'
+                  : 'text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white'
+              }`}
+            >
+              <Icon className="h-5 w-5" strokeWidth={active ? 2.2 : 1.8} />
+            </button>
+          );
+        })}
+
+        <div className="my-1 h-px w-8 bg-white/[0.08]" />
+
+        <button
+          type="button"
+          onClick={() => onNavigate('favoritos')}
+          title={`Favoritos (${favoritesCount})`}
+          aria-label="Favoritos"
+          className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
+            activeSection === 'favoritos'
+              ? 'bg-[#2563EB]/15 text-[#60A5FA]'
+              : 'text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white'
+          }`}
+        >
+          <Heart className={`h-5 w-5 ${activeSection === 'favoritos' ? 'fill-current' : ''}`} />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('offline')}
+          title={`Offline & MP3s (${offlineCount})`}
+          aria-label="Offline e MP3s"
+          className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
+            activeSection === 'offline'
+              ? 'bg-[#2563EB]/15 text-[#60A5FA]'
+              : 'text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white'
+          }`}
+        >
+          <HardDrive className="h-5 w-5" />
+          {offlineCount > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 min-w-[16px] rounded-full bg-[#2563EB] px-1 text-center font-mono text-[9px] font-semibold leading-[16px] text-white tabular-nums">
+              {offlineCount > 99 ? '99+' : offlineCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('recentes')}
+          title={`Ouvidas recentemente (${recentCount})`}
+          aria-label="Ouvidas recentemente"
+          className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
+            activeSection === 'recentes'
+              ? 'bg-[#2563EB]/15 text-[#60A5FA]'
+              : 'text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white'
+          }`}
+        >
+          <Clock className="h-5 w-5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('historico')}
+          title={`Downloads (${historyCount})`}
+          aria-label="Downloads"
+          className={`flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
+            activeSection === 'historico'
+              ? 'bg-[#2563EB]/15 text-[#60A5FA]'
+              : 'text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white'
+          }`}
+        >
+          <History className="h-5 w-5" />
+        </button>
+      </div>
+
+      <div className="flex flex-col items-center gap-2">
+        <button
+          type="button"
+          onClick={onOpenCreatePlaylist}
+          title="Criar nova playlist"
+          aria-label="Criar nova playlist"
+          className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.04] text-[#60A5FA] hover:bg-[#2563EB] hover:text-white transition-colors"
+        >
+          <Plus className="h-5 w-5" />
+        </button>
+
+        {user ? (
+          <button
+            type="button"
+            onClick={onOpenMobile}
+            title={`${user.displayName || user.email || 'Conta conectada'} — abrir conta`}
+            aria-label="Abrir conta"
+            className="relative flex h-10 w-10 items-center justify-center rounded-full"
+          >
+            {user.photoURL ? (
+              <img
+                src={user.photoURL}
+                alt={user.displayName || 'Usuário'}
+                referrerPolicy="no-referrer"
+                className="h-9 w-9 rounded-full object-cover ring-1 ring-white/20"
+              />
+            ) : (
+              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#2563EB]/20 text-xs font-semibold text-[#60A5FA]">
+                {(user.displayName || user.email || 'U').charAt(0).toUpperCase()}
+              </div>
+            )}
+            <span
+              className={`absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full ring-2 ring-[#0B0D12] ${
+                syncStatus === 'syncing'
+                  ? 'animate-pulse bg-[#60A5FA]'
+                  : syncStatus === 'pending' || syncStatus === 'offline'
+                    ? 'bg-amber-400'
+                    : 'bg-emerald-400'
+              }`}
+            />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onSignInGoogle}
+            title="Entrar para sincronizar"
+            aria-label="Entrar para sincronizar"
+            className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.04] text-[#60A5FA] hover:bg-white/[0.1] transition-colors"
+          >
+            <LogIn className="h-4.5 w-4.5" />
+          </button>
+        )}
+      </div>
+    </aside>
+  );
+
   return (
     <>
+      {tabletRail}
       <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-30 lg:block lg:w-64">
         {sidebarBody}
       </aside>

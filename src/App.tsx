@@ -8,6 +8,7 @@ import {
   type User,
 } from 'firebase/auth';
 import heroStudioVinylImg from './assets/images/hero_studio_vinyl_1797815321481.jpg';
+import { useDeviceLayout } from './hooks/useDeviceLayout.ts';
 import {
   Check,
   CheckSquare,
@@ -214,6 +215,7 @@ function loadJsonStorage<T>(key: string, fallback: T): T {
 }
 
 export default function App() {
+  useDeviceLayout();
   const [activeSection, setActiveSection] = useState<ActiveSection>('catalogo');
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [activeSmartId, setActiveSmartId] = useState<string | null>(null);
@@ -2769,19 +2771,20 @@ export default function App() {
           setPlaylistModal({ open: true, mode: 'create', pendingTracks: [] })
         }
         onImportPlaylistJson={handleImportPlaylistJson}
+        onOpenMobile={() => setMobileMenuOpen(true)}
         onSignInGoogle={handleSignInGoogle}
         onSignOut={handleSignOut}
       />
 
-      <div className="flex min-h-[100dvh] flex-col lg:pl-64">
+      <div className="flex min-h-[100dvh] flex-col md:pl-[72px] lg:pl-64">
         {/* Top Bar */}
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2.5 border-b border-white/[0.08] bg-[#050505]/92 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-lg sm:px-6 lg:h-16 lg:gap-4 lg:px-8">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2.5 border-b border-white/[0.08] bg-[#050505]/92 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-lg sm:px-5 md:px-6 lg:h-16 lg:gap-4 xl:px-8">
           <div className="flex flex-1 items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Abrir menu"
-              className="hidden sm:inline-flex lg:hidden rounded-lg p-2 text-[#D1D5DB] hover:bg-white/[0.06] shrink-0"
+              className="hidden sm:inline-flex md:hidden rounded-lg p-2 text-[#D1D5DB] hover:bg-white/[0.06] shrink-0"
             >
               <Menu className="h-5 w-5" />
             </button>
@@ -2967,15 +2970,15 @@ export default function App() {
 
         {/* Main Viewport */}
         <main
-          className={`flex-1 px-3 py-4 sm:px-6 sm:py-6 lg:px-8 ${
+          className={`flex-1 px-3 py-4 sm:px-5 sm:py-5 md:px-6 md:py-6 xl:px-8 ${
             currentTrack
-              ? 'pb-[calc(152px+env(safe-area-inset-bottom))] lg:pb-36'
+              ? 'pb-[calc(152px+env(safe-area-inset-bottom))] md:pb-28 lg:pb-32'
               : selectedTracks.length > 0
-                ? 'pb-[calc(140px+env(safe-area-inset-bottom))] lg:pb-24'
-                : 'pb-[calc(88px+env(safe-area-inset-bottom))] lg:pb-12'
+                ? 'pb-[calc(140px+env(safe-area-inset-bottom))] md:pb-24'
+                : 'pb-[calc(88px+env(safe-area-inset-bottom))] md:pb-12'
           }`}
         >
-          <div className="mx-auto max-w-[1360px] space-y-5 sm:space-y-6">
+          <div className="mx-auto max-w-[1440px] space-y-5 sm:space-y-6">
             {/* YOUTUBE SEARCH VIEW */}
             {activeSection === 'youtube' && (
               <section className="space-y-6">
@@ -3108,7 +3111,7 @@ export default function App() {
                 </div>
 
                 {ytLoading && (
-                  <div className="grid grid-cols-2 gap-2.5 sm:gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3.5 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 2xl:gap-5">
                     {Array.from({ length: 10 }).map((_, i) => (
                       <div
                         key={i}
@@ -3224,7 +3227,7 @@ export default function App() {
                         </p>
                       </div>
                     ) : (
-                      <section className="grid grid-cols-2 gap-2.5 sm:gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+                      <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3.5 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 2xl:gap-5">
                         {filteredYtResults.map((track) => (
                           <TrackCard
                             key={trackKey(track)}
@@ -4335,7 +4338,7 @@ export default function App() {
 
                 {/* Loading Skeleton */}
                 {!(activeSection === 'artistas' && artistSearched) && loading && (
-                  <div className="grid grid-cols-2 gap-2.5 sm:gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3.5 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 2xl:gap-5">
                     {Array.from({ length: 10 }).map((_, i) => (
                       <div
                         key={i}
@@ -4385,7 +4388,7 @@ export default function App() {
 
                 {!loading && !error && tracks.length > 0 && activeSection === 'catalogo' && (
                   viewMode === 'grid' ? (
-                    <section className="grid grid-cols-2 gap-2.5 sm:gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+                    <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3.5 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 2xl:gap-5">
                       {displayTracks.map((track) => (
                         <TrackCard
                           key={trackKey(track)}
@@ -4747,10 +4750,10 @@ export default function App() {
       {/* Floating Multi-Select Bar */}
       {selectedTracks.length > 0 && (
         <div
-          className={`fixed left-3 right-3 z-30 mx-auto max-w-2xl rounded-xl border border-[#3B82F6]/40 bg-[#11141C]/95 px-3.5 py-3 shadow-2xl backdrop-blur-md lg:left-[calc(16rem+1rem)] lg:right-4 ${
+          className={`fixed left-3 right-3 z-30 mx-auto max-w-2xl rounded-xl border border-[#3B82F6]/40 bg-[#11141C]/95 px-3.5 py-3 shadow-2xl backdrop-blur-md md:left-[calc(72px+1rem)] md:right-4 lg:left-[calc(16rem+1rem)] ${
             currentTrack
-              ? 'bottom-[calc(142px+env(safe-area-inset-bottom))] lg:bottom-[88px]'
-              : 'bottom-[calc(74px+env(safe-area-inset-bottom))] lg:bottom-4'
+              ? 'bottom-[calc(142px+env(safe-area-inset-bottom))] md:bottom-[88px]'
+              : 'bottom-[calc(74px+env(safe-area-inset-bottom))] md:bottom-4'
           }`}
         >
           <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">

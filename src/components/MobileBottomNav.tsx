@@ -40,7 +40,7 @@ export function MobileBottomNav({
   return (
     <nav
       aria-label="Navegação inferior"
-      className="fixed right-0 bottom-0 left-0 z-40 border-t border-white/[0.08] bg-[#0B0D12]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-lg lg:hidden"
+      className="fixed right-0 bottom-0 left-0 z-40 border-t border-white/[0.08] bg-[#0B0D12]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-lg md:hidden"
     >
       <div className="mx-auto grid h-16 max-w-lg grid-cols-5 items-stretch">
         <button

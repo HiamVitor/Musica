@@ -800,7 +800,7 @@ export function AudioPlayerBar({
       {/* Compact Docked YouTube Player Preview (kept in DOM while YT active so audio continues smoothly) */}
       {isYouTube && (
         <div
-          className={`fixed right-4 bottom-[84px] z-40 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-white/[0.12] bg-[#050505] shadow-2xl transition-all ${
+          className={`fixed right-3 bottom-[calc(138px+env(safe-area-inset-bottom))] z-40 w-72 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-xl border border-white/[0.12] bg-[#050505] shadow-2xl transition-all md:right-4 md:bottom-[84px] ${
             showVideo ? 'opacity-100' : 'h-0 opacity-0 pointer-events-none border-0'
           }`}
         >
@@ -826,7 +826,7 @@ export function AudioPlayerBar({
 
       {/* Queue Drawer */}
       {showQueue && (
-        <div className="fixed left-4 right-4 sm:left-auto sm:right-4 bottom-[84px] z-50 w-auto sm:w-80 rounded-xl border border-white/[0.12] bg-[#11141C] shadow-2xl overflow-hidden">
+        <div className="fixed right-3 bottom-[calc(138px+env(safe-area-inset-bottom))] left-3 z-50 w-auto overflow-hidden rounded-xl border border-white/[0.12] bg-[#11141C] shadow-2xl sm:left-auto sm:right-4 sm:w-80 md:bottom-[84px]">
           <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
             <p className="text-xs font-semibold text-[#FFFFFF]">
               Fila de reprodução ({queue.length})
@@ -923,7 +923,7 @@ export function AudioPlayerBar({
       )}
 
       <div
-        className="fixed right-2 bottom-[calc(70px+env(safe-area-inset-bottom))] left-2 z-40 overflow-hidden rounded-2xl border border-white/[0.12] bg-[#0B0D12]/95 shadow-2xl shadow-black/50 backdrop-blur-xl lg:right-0 lg:bottom-0 lg:left-64 lg:rounded-none lg:border-x-0 lg:border-b-0 lg:border-t lg:border-white/[0.1] lg:shadow-none"
+        className="fixed right-2 bottom-[calc(70px+env(safe-area-inset-bottom))] left-2 z-40 overflow-hidden rounded-2xl border border-white/[0.12] bg-[#0B0D12]/95 shadow-2xl shadow-black/50 backdrop-blur-xl md:right-0 md:bottom-0 md:left-[72px] md:rounded-none md:border-x-0 md:border-b-0 md:border-t md:border-white/[0.1] md:shadow-none lg:left-64"
         role="region"
         aria-label="Reprodutor de áudio"
       >
@@ -981,7 +981,7 @@ export function AudioPlayerBar({
       />
 
         {/* Mobile top progress hairline */}
-        <div className="h-[2px] w-full bg-white/[0.08] lg:hidden">
+        <div className="h-[2px] w-full bg-white/[0.08] md:hidden">
           <div
             className="h-full bg-[#2563EB] transition-all duration-150"
             style={{
@@ -990,8 +990,8 @@ export function AudioPlayerBar({
           />
         </div>
 
-        {/* Mobile compact mini-player (< lg) */}
-        <div className="flex h-[60px] items-center gap-2.5 px-2.5 lg:hidden">
+        {/* Mobile compact mini-player (< md) */}
+        <div className="flex h-[60px] items-center gap-2.5 px-2.5 md:hidden">
           <button
             type="button"
             onClick={() => setShowExpanded(true)}
@@ -1043,14 +1043,14 @@ export function AudioPlayerBar({
           </button>
         </div>
 
-        {/* Desktop full player bar (lg:) */}
-        <div className="mx-auto hidden h-[76px] max-w-[1440px] items-center justify-between gap-3 px-6 lg:flex">
+        {/* Tablet & Desktop full player bar (md:) */}
+        <div className="mx-auto hidden h-[76px] max-w-[1440px] items-center justify-between gap-2.5 px-4 md:flex lg:gap-3 lg:px-6">
           {/* Track Info */}
           <button
             type="button"
             onClick={() => setShowExpanded(true)}
             title="Abrir modo tela cheia (Tocando agora)"
-            className="flex min-w-0 flex-1 items-center gap-3 text-left md:max-w-[250px] hover:opacity-90 transition-opacity"
+            className="flex min-w-0 flex-1 items-center gap-2.5 text-left md:max-w-[190px] lg:max-w-[260px] lg:gap-3 hover:opacity-90 transition-opacity"
           >
             <div className="h-11 w-11 shrink-0 overflow-hidden rounded-md bg-[#11141C]">
               <CoverArt src={track.artworkUrl} alt={track.title} className="h-full w-full object-cover" />
@@ -1100,7 +1100,7 @@ export function AudioPlayerBar({
                 onClick={() => seekBy(-10)}
                 title="Voltar 10 segundos"
                 aria-label="Atrasar 10 segundos"
-                className="flex items-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] font-mono text-[#D1D5DB] hover:bg-white/[0.08] hover:text-white transition-colors"
+                className="hidden lg:flex items-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] font-mono text-[#D1D5DB] hover:bg-white/[0.08] hover:text-white transition-colors"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 <span>10</span>
@@ -1126,7 +1126,7 @@ export function AudioPlayerBar({
                 onClick={() => seekBy(10)}
                 title="Avançar 10 segundos"
                 aria-label="Avançar 10 segundos"
-                className="flex items-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] font-mono text-[#D1D5DB] hover:bg-white/[0.08] hover:text-white transition-colors"
+                className="hidden lg:flex items-center gap-0.5 rounded-full px-1.5 py-1 text-[11px] font-mono text-[#D1D5DB] hover:bg-white/[0.08] hover:text-white transition-colors"
               >
                 <RotateCw className="h-3.5 w-3.5" />
                 <span>10</span>
@@ -1215,7 +1215,7 @@ export function AudioPlayerBar({
               <ListMusic className="h-4 w-4" />
             </button>
 
-            <div className="flex items-center gap-2">
+            <div className="hidden lg:flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setMuted((m) => !m)}
@@ -1236,7 +1236,7 @@ export function AudioPlayerBar({
                   if (v > 0 && muted) setMuted(false);
                 }}
                 aria-label="Volume"
-                className="studio-slider w-20"
+                className="studio-slider w-16 xl:w-20"
               />
             </div>
 
@@ -1277,7 +1277,8 @@ export function AudioPlayerBar({
                 ) : (
                   <Download className="h-3.5 w-3.5" />
                 )}
-                <span>Baixar MP3</span>
+                <span className="hidden xl:inline">Baixar MP3</span>
+                <span className="xl:hidden">MP3</span>
               </button>
             )}
           </div>

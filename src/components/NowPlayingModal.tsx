@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import type { MusicTrack, RepeatMode } from '../types.ts';
+import { useDeviceLayout } from '../hooks/useDeviceLayout.ts';
 import { formatDuration, trackKey } from '../utils/format.ts';
 import {
   CircularVisualizer,
@@ -161,6 +162,8 @@ export function NowPlayingModal({
   visualizerStyle: controlledVisualizerStyle,
   onChangeVisualizerStyle,
 }: NowPlayingModalProps) {
+  const { isMobile, isTablet, orientation, isCompactHeight } = useDeviceLayout();
+  const useSideBySide = !isMobile && orientation === 'landscape';
   const [showUpcoming, setShowUpcoming] = useState(false);
   const [showCustomEq, setShowCustomEq] = useState(eqPreset === 'custom');
   const [queueQuery, setQueueQuery] = useState('');
@@ -303,11 +306,31 @@ export function NowPlayingModal({
         </button>
       </div>
 
-      {/* Scrollable Center Stage (stacked vertical on mobile & portrait screens, 2-column on wide landscape desktop) */}
+      {/* Scrollable Center Stage (adaptive for phone, tablet portrait/landscape, and laptop) */}
       <div className="flex-1 overflow-y-auto overscroll-contain">
-        <div className="mx-auto flex w-full max-w-lg min-h-full flex-col items-center justify-center gap-5 px-5 py-5 sm:gap-6 sm:px-6 sm:py-7 landscape:lg:max-w-4xl landscape:lg:flex-row landscape:lg:gap-12 landscape:lg:py-8">
+        <div
+          className={`mx-auto flex w-full min-h-full items-center justify-center px-4 sm:px-6 ${
+            useSideBySide
+              ? isCompactHeight
+                ? 'max-w-4xl flex-row gap-8 py-4 lg:gap-12'
+                : 'max-w-5xl flex-row gap-10 py-8 lg:gap-14'
+              : isTablet
+                ? 'max-w-xl flex-col gap-7 py-8'
+                : 'max-w-lg flex-col gap-5 py-5'
+          }`}
+        >
           {/* Visualizer + Style Switcher */}
-          <div className="w-[min(78vw,340px)] shrink-0 space-y-3 portrait:sm:w-[min(68vw,380px)] landscape:lg:w-[340px]">
+          <div
+            className={`shrink-0 space-y-3 ${
+              useSideBySide
+                ? isCompactHeight
+                  ? 'w-[min(34vh,275px)] md:w-[min(38vh,300px)]'
+                  : 'w-[min(36vw,340px)] lg:w-[360px]'
+                : isTablet
+                  ? 'w-[min(48vw,360px)]'
+                  : 'w-[min(74vw,320px)]'
+            }`}
+          >
             <div
               onTouchStart={handleCoverTouchStart}
               onTouchMove={handleCoverTouchMove}
