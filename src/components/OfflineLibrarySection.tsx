@@ -116,6 +116,28 @@ interface OfflineLibrarySectionProps {
   onExportAllBackupZip?: () => Promise<void> | void;
   onImportBackupZip?: (file: File) => Promise<void> | void;
   remoteOnlyLocalItems?: RemoteOnlyLocalItem[];
+  driveConnected?: boolean;
+  driveConnecting?: boolean;
+  driveError?: string | null;
+  driveItemCount?: number;
+  drivePendingUploadCount?: number;
+  drivePendingDownloadCount?: number;
+  driveAvailableKeys?: Set<string>;
+  driveBusyKey?: string | null;
+  driveSyncState?: {
+    mode: 'upload' | 'download';
+    done: number;
+    total: number;
+    currentTitle: string;
+  } | null;
+  onConnectDrive?: () => void;
+  onDisconnectDrive?: () => void;
+  onRefreshDrive?: () => void;
+  onUploadAllToDrive?: () => void;
+  onDownloadAllFromDrive?: () => void;
+  onStopDriveSync?: () => void;
+  onPlayOrDownloadDriveTrack?: (key: string, autoPlay: boolean) => void;
+  onDeleteAllDriveFiles?: () => Promise<void> | void;
 }
 
 type OfflineTab = 'all' | 'cached' | 'imported';
@@ -161,6 +183,23 @@ export function OfflineLibrarySection({
   onExportAllBackupZip,
   onImportBackupZip,
   remoteOnlyLocalItems = [],
+  driveConnected = false,
+  driveConnecting = false,
+  driveError = null,
+  driveItemCount = 0,
+  drivePendingUploadCount = 0,
+  drivePendingDownloadCount = 0,
+  driveAvailableKeys,
+  driveBusyKey = null,
+  driveSyncState = null,
+  onConnectDrive,
+  onDisconnectDrive,
+  onRefreshDrive,
+  onUploadAllToDrive,
+  onDownloadAllFromDrive,
+  onStopDriveSync,
+  onPlayOrDownloadDriveTrack,
+  onDeleteAllDriveFiles,
 }: OfflineLibrarySectionProps) {
   const [tab, setTab] = useState<OfflineTab>('all');
   const [folderFilter, setFolderFilter] = useState<string>('all');
@@ -183,6 +222,8 @@ export function OfflineLibrarySection({
   const [batchAlbum, setBatchAlbum] = useState('');
   const [batchBusy, setBatchBusy] = useState<'meta' | 'zip' | 'delete' | null>(null);
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
+  const [confirmClearDrive, setConfirmClearDrive] = useState(false);
+  const [clearingDrive, setClearingDrive] = useState(false);
 
   const searchQuery = externalQuery !== undefined ? externalQuery : localQuery;
   const setSearchQuery = (val: string) => {
@@ -561,6 +602,168 @@ export function OfflineLibrarySection({
           )}
         </div>
       ) : null}
+
+      {/* Google Drive Cross-Device MP3 Sync Card */}
+      {isSignedIn && onConnectDrive && (
+        <div className="rounded-2xl border border-[#3B82F6]/30 bg-[#11141C] p-4 space-y-3">
+          {!driveConnected ? (
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3 min-w-0">
+                <Cloud className="mt-0.5 h-5 w-5 shrink-0 text-[#60A5FA]" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#FFFFFF]">
+                    Sincronizar MP3s locais pelo Google Drive
+                  </p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-[#9CA3AF]">
+                    Salve seus MP3s e capas na pasta &ldquo;Acervo Sonoro Offline&rdquo; do seu Google Drive (15 GB grátis) para baixar e tocar automaticamente em qualquer aparelho — mesmo sem o arquivo salvo antes.
+                  </p>
+                  {driveError && (
+                    <p className="mt-1.5 text-xs font-medium text-red-300">{driveError}</p>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={driveConnecting}
+                onClick={onConnectDrive}
+                className="flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1D4ED8] disabled:opacity-60 whitespace-nowrap"
+              >
+                {driveConnecting ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Cloud className="h-4 w-4" />
+                )}
+                {driveConnecting ? 'Conectando...' : 'Conectar Google Drive'}
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Cloud className="h-4 w-4 shrink-0 text-emerald-400" />
+                    <p className="text-xs font-semibold text-[#FFFFFF]">
+                      Google Drive conectado
+                    </p>
+                    <span className="font-mono text-[11px] text-[#60A5FA] tabular-nums">
+                      · {driveItemCount} no Drive
+                    </span>
+                    {drivePendingUploadCount > 0 && (
+                      <span className="font-mono text-[11px] text-[#D1D5DB] tabular-nums">
+                        · {drivePendingUploadCount} para enviar
+                      </span>
+                    )}
+                    {drivePendingDownloadCount > 0 && (
+                      <span className="font-mono text-[11px] text-emerald-300 tabular-nums">
+                        · {drivePendingDownloadCount} para baixar
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#9CA3AF]">
+                    Pasta: <span className="text-[#D1D5DB]">Acervo Sonoro Offline</span> · Novos MP3s importados sobem automaticamente enquanto conectado.
+                  </p>
+                  {driveError && (
+                    <p className="text-xs font-medium text-red-300">{driveError}</p>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {drivePendingDownloadCount > 0 && onDownloadAllFromDrive && !driveSyncState && (
+                    <button
+                      type="button"
+                      onClick={onDownloadAllFromDrive}
+                      className="flex min-h-[38px] items-center gap-1.5 rounded-lg bg-[#2563EB] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] whitespace-nowrap"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Baixar tudo ({drivePendingDownloadCount})
+                    </button>
+                  )}
+                  {drivePendingUploadCount > 0 && onUploadAllToDrive && !driveSyncState && (
+                    <button
+                      type="button"
+                      onClick={onUploadAllToDrive}
+                      className="flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#3B82F6]/45 bg-[#2563EB]/15 px-3.5 py-2 text-xs font-semibold text-[#60A5FA] hover:bg-[#2563EB]/25 whitespace-nowrap"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      Enviar para o Drive ({drivePendingUploadCount})
+                    </button>
+                  )}
+                  {onRefreshDrive && !driveSyncState && (
+                    <button
+                      type="button"
+                      onClick={onRefreshDrive}
+                      className="flex min-h-[38px] items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#050505] px-3 py-2 text-xs font-medium text-[#D1D5DB] hover:border-white/25 hover:text-white whitespace-nowrap"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Atualizar
+                    </button>
+                  )}
+                  {onDeleteAllDriveFiles && driveItemCount > 0 && !driveSyncState && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearDrive(true)}
+                      title="Apagar músicas da pasta Acervo Sonoro Offline no Google Drive"
+                      className="flex min-h-[38px] items-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-300 hover:bg-red-500/20 whitespace-nowrap"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Limpar Drive
+                    </button>
+                  )}
+                  {onDisconnectDrive && (
+                    <button
+                      type="button"
+                      onClick={onDisconnectDrive}
+                      className="rounded-lg px-2.5 py-2 text-[11px] font-medium text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white whitespace-nowrap"
+                    >
+                      Desconectar
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {driveSyncState && (
+                <div className="space-y-2 border-t border-white/[0.06] pt-3">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="flex min-w-0 items-center gap-2 font-medium text-[#FFFFFF]">
+                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#60A5FA]" />
+                      <span className="truncate">
+                        {driveSyncState.mode === 'upload' ? 'Enviando para o Drive:' : 'Baixando do Drive:'}{' '}
+                        {driveSyncState.currentTitle || 'preparando...'}
+                      </span>
+                    </span>
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <span className="font-mono text-[#60A5FA] tabular-nums">
+                        {driveSyncState.done}/{driveSyncState.total}
+                      </span>
+                      {onStopDriveSync && (
+                        <button
+                          type="button"
+                          onClick={onStopDriveSync}
+                          className="rounded-md border border-white/[0.15] px-2 py-0.5 text-[11px] font-medium text-[#D1D5DB] hover:bg-white/[0.08] hover:text-white"
+                        >
+                          Parar
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                    <div
+                      className="h-full rounded-full bg-[#2563EB] transition-all duration-200"
+                      style={{
+                        width: `${
+                          driveSyncState.total > 0
+                            ? Math.min(100, Math.round((driveSyncState.done / driveSyncState.total) * 100))
+                            : 0
+                        }%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       <div
         className={`flex flex-col gap-5 rounded-2xl border p-4 sm:p-6 transition-colors ${
@@ -1519,40 +1722,157 @@ export function OfflineLibrarySection({
                   Arquivos locais em outro aparelho ({remoteOnlyLocalItems.length})
                 </h2>
                 <p className="mt-0.5 text-xs leading-relaxed text-[#9CA3AF]">
-                  Estes MP3s foram enviados manualmente do outro dispositivo. Use &ldquo;Exportar backup (ZIP)&rdquo; lá e &ldquo;Restaurar ZIP&rdquo; aqui para trazer todos os áudios com capas e pastas.
+                  {driveConnected
+                    ? drivePendingDownloadCount > 0
+                      ? 'As faixas disponíveis no Google Drive podem ser tocadas e baixadas direto abaixo.'
+                      : 'Conecte o Google Drive no outro aparelho e clique em "Enviar para o Drive" para liberar a reprodução aqui automaticamente.'
+                    : 'Conecte o Google Drive acima para sincronizar e tocar automaticamente aqui, ou use "Restaurar ZIP" para importar manualmente.'}
                 </p>
               </div>
             </div>
-            {onImportBackupZip && (
-              <button
-                type="button"
-                onClick={() => backupZipRef.current?.click()}
-                className="flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[#3B82F6]/45 bg-[#2563EB]/12 px-3.5 py-2 text-xs font-semibold text-[#60A5FA] hover:bg-[#2563EB]/20 whitespace-nowrap"
-              >
-                <FolderUp className="h-3.5 w-3.5" />
-                Restaurar ZIP
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {!driveConnected && onConnectDrive && (
+                <button
+                  type="button"
+                  disabled={driveConnecting}
+                  onClick={onConnectDrive}
+                  className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-[#2563EB] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-60 whitespace-nowrap"
+                >
+                  {driveConnecting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Cloud className="h-3.5 w-3.5" />
+                  )}
+                  Conectar Drive
+                </button>
+              )}
+              {onImportBackupZip && (
+                <button
+                  type="button"
+                  onClick={() => backupZipRef.current?.click()}
+                  className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-[#3B82F6]/45 bg-[#2563EB]/12 px-3.5 py-2 text-xs font-semibold text-[#60A5FA] hover:bg-[#2563EB]/20 whitespace-nowrap"
+                >
+                  <FolderUp className="h-3.5 w-3.5" />
+                  Restaurar ZIP
+                </button>
+              )}
+            </div>
           </div>
           <div className="divide-y divide-white/[0.06]">
-            {remoteOnlyLocalItems.map((rem) => (
-              <div
-                key={rem.key}
-                className="flex items-center justify-between gap-3 py-2.5 text-xs"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium text-[#D1D5DB]">{rem.title}</p>
-                  <p className="truncate text-[11px] text-[#6B7280]">
-                    {rem.artist}
-                    {rem.album ? ` · ${rem.album}` : ''}
-                    <span> · No outro aparelho (arquivo local)</span>
-                  </p>
+            {remoteOnlyLocalItems.map((rem) => {
+              const inDrive = Boolean(driveAvailableKeys?.has(rem.key));
+              const busy = driveBusyKey === rem.key;
+              return (
+                <div
+                  key={rem.key}
+                  className="flex items-center justify-between gap-3 py-2.5 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium text-[#D1D5DB]">{rem.title}</p>
+                    <p className="truncate text-[11px] text-[#6B7280]">
+                      {rem.artist}
+                      {rem.album ? ` · ${rem.album}` : ''}
+                      <span>
+                        {inDrive
+                          ? ' · Disponível no Google Drive'
+                          : ' · No outro aparelho (arquivo local)'}
+                      </span>
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="hidden font-mono text-[11px] text-[#6B7280] tabular-nums sm:inline">
+                      {formatBytes(rem.sizeBytes)}
+                    </span>
+                    {inDrive && onPlayOrDownloadDriveTrack && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => onPlayOrDownloadDriveTrack(rem.key, true)}
+                          className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-[#2563EB] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1D4ED8] disabled:opacity-60 whitespace-nowrap"
+                        >
+                          {busy ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Play className="h-3 w-3 fill-current" />
+                          )}
+                          Tocar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => onPlayOrDownloadDriveTrack(rem.key, false)}
+                          title="Baixar para ouvir offline"
+                          aria-label={`Baixar ${rem.title} do Google Drive`}
+                          className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.12] bg-[#11141C] text-[#D1D5DB] hover:border-[#3B82F6]/60 hover:text-white disabled:opacity-60"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    )}
+                    {!inDrive && (
+                      <span className="font-mono text-[11px] text-[#6B7280] tabular-nums sm:hidden">
+                        {formatBytes(rem.sizeBytes)}
+                      </span>
+                    )}
+                  </div>
                 </div>
-                <span className="shrink-0 font-mono text-[11px] text-[#6B7280] tabular-nums">
-                  {formatBytes(rem.sizeBytes)}
-                </span>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Mandatory Confirmation Modal before deleting files from Google Drive */}
+      {confirmClearDrive && onDeleteAllDriveFiles && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 p-0 sm:items-center sm:p-4">
+          <div className="w-full max-w-md rounded-t-2xl border border-white/[0.12] bg-[#11141C] p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:rounded-2xl sm:pb-5 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-display text-base font-bold text-[#FFFFFF]">
+                  Apagar músicas do Google Drive?
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-[#9CA3AF]">
+                  Isso vai remover permanentemente <strong className="text-white">{driveItemCount}</strong> música(s) e suas capas da pasta &ldquo;Acervo Sonoro Offline&rdquo; no seu Google Drive. Os arquivos que já estão salvos neste aparelho não serão apagados.
+                </p>
               </div>
-            ))}
+              <button
+                type="button"
+                disabled={clearingDrive}
+                onClick={() => setConfirmClearDrive(false)}
+                aria-label="Fechar confirmação"
+                className="rounded-lg p-1 text-[#9CA3AF] hover:bg-white/[0.06] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={clearingDrive}
+                onClick={() => setConfirmClearDrive(false)}
+                className="rounded-lg border border-white/[0.12] px-4 py-2 text-xs font-medium text-[#D1D5DB] hover:bg-white/[0.06] hover:text-white disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={clearingDrive}
+                onClick={async () => {
+                  setClearingDrive(true);
+                  try {
+                    await onDeleteAllDriveFiles();
+                    setConfirmClearDrive(false);
+                  } finally {
+                    setClearingDrive(false);
+                  }
+                }}
+                className="flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-60"
+              >
+                {clearingDrive && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Confirmar exclusão
+              </button>
+            </div>
           </div>
         </div>
       )}

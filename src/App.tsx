@@ -80,13 +80,25 @@ import {
 } from './utils/trackFilterSort.ts';
 import {
   auth,
+  clearDriveToken,
   clearYouTubeToken,
   flushCloudSync,
+  getCachedDriveToken,
   getCachedYouTubeToken,
   getFirebaseAuthErrorInfo,
   googleProvider,
+  requestGoogleDriveAccessToken,
   requestYouTubeAccessToken,
 } from './firebase/config.ts';
+import {
+  DriveApiError,
+  deleteDriveOfflineItems,
+  downloadDriveTrackToOffline,
+  ensureDriveRootFolder,
+  listDriveOfflineTracks,
+  uploadOfflineRecordToDrive,
+  type DriveOfflineTrackItem,
+} from './utils/googleDriveSync.ts';
 import {
   CLIENT_GENRE_CATEGORIES,
   buildDirectYouTubeTrack,
@@ -252,6 +264,21 @@ export default function App() {
   const [offlineLoaded, setOfflineLoaded] = useState(false);
   const [cloudOfflineIndex, setCloudOfflineIndex] = useState<CloudOfflineIndexItem[]>([]);
   const [offlineSyncState, setOfflineSyncState] = useState<OfflineCloudSyncState | null>(null);
+  const [driveConnected, setDriveConnected] = useState(false);
+  const [driveConnecting, setDriveConnecting] = useState(false);
+  const [driveError, setDriveError] = useState<string | null>(null);
+  const [driveItems, setDriveItems] = useState<DriveOfflineTrackItem[]>([]);
+  const [driveBusyKey, setDriveBusyKey] = useState<string | null>(null);
+  const [driveSyncState, setDriveSyncState] = useState<{
+    mode: 'upload' | 'download';
+    done: number;
+    total: number;
+    currentTitle: string;
+  } | null>(null);
+  const driveFolderIdRef = useRef<string | null>(null);
+  const driveAbortRef = useRef(false);
+  const driveSyncRunningRef = useRef(false);
+  const driveNeedsConsentRef = useRef(false);
   const syncMetaRef = useRef<
     Record<
       'playlists' | 'favorites' | 'downloads' | 'recent' | 'prefs' | 'offlineIndex',
@@ -963,7 +990,17 @@ export default function App() {
 
   const handleSignOut = async () => {
     try {
+      driveAbortRef.current = true;
+      driveFolderIdRef.current = null;
+      driveNeedsConsentRef.current = false;
       clearYouTubeToken();
+      clearDriveToken();
+      setDriveConnected(false);
+      setDriveConnecting(false);
+      setDriveError(null);
+      setDriveItems([]);
+      setDriveBusyKey(null);
+      setDriveSyncState(null);
       setCloudOfflineIndex([]);
       setOfflineSyncState(null);
       setSyncError(null);
@@ -1477,6 +1514,350 @@ export default function App() {
     [refreshOfflineList, showToast]
   );
 
+  // Google Drive cross-device offline MP3 sync
+  const driveAvailableKeys = useMemo(
+    () => new Set(driveItems.map((item) => item.key)),
+    [driveItems]
+  );
+
+  const drivePendingUploadItems = useMemo(
+    () => offlineItems.filter((item) => item.isImported && !driveAvailableKeys.has(item.key)),
+    [offlineItems, driveAvailableKeys]
+  );
+
+  const drivePendingDownloadItems = useMemo(
+    () => driveItems.filter((item) => !offlineKeys.has(item.key)),
+    [driveItems, offlineKeys]
+  );
+
+  const handleDriveError = useCallback((err: unknown) => {
+    if (err instanceof DriveApiError) {
+      if (err.status === 401) {
+        clearDriveToken();
+        driveFolderIdRef.current = null;
+        setDriveConnected(false);
+      } else if (err.code === 'insufficient_permissions') {
+        driveNeedsConsentRef.current = true;
+      }
+      setDriveError(err.message);
+      return err.message;
+    }
+    const msg =
+      err instanceof Error ? err.message : 'Erro ao comunicar com o Google Drive.';
+    setDriveError(msg);
+    return msg;
+  }, []);
+
+  const uploadRecordToDriveInBackground = useCallback(
+    async (record: Awaited<ReturnType<typeof getOfflineTrackRecord>>) => {
+      if (!record) return;
+      const token = getCachedDriveToken();
+      if (!token) return;
+      const key = record.key || trackKey(record.track);
+      if (driveAvailableKeys.has(key)) return;
+      try {
+        const folderId = driveFolderIdRef.current || (await ensureDriveRootFolder(token));
+        driveFolderIdRef.current = folderId;
+        const uploaded = await uploadOfflineRecordToDrive(token, folderId, record);
+        setDriveItems((prev) =>
+          prev.some((i) => i.key === uploaded.key) ? prev : [uploaded, ...prev]
+        );
+      } catch (err) {
+        handleDriveError(err);
+      }
+    },
+    [driveAvailableKeys, handleDriveError]
+  );
+
+  const handleDownloadAllFromDrive = useCallback(
+    async (
+      itemsOverride?: DriveOfflineTrackItem[],
+      accessTokenOverride?: string,
+      auto = false
+    ) => {
+      if (driveSyncRunningRef.current) return;
+      const token = accessTokenOverride || getCachedDriveToken();
+      if (!token) {
+        setDriveConnected(false);
+        setDriveError('Conecte seu Google Drive para baixar suas músicas.');
+        return;
+      }
+      const queue = itemsOverride ?? drivePendingDownloadItems;
+      if (queue.length === 0) {
+        if (!auto) showToast('Todas as músicas do Drive já estão neste aparelho!');
+        return;
+      }
+
+      driveAbortRef.current = false;
+      driveSyncRunningRef.current = true;
+      setDriveError(null);
+      setDriveSyncState({
+        mode: 'download',
+        done: 0,
+        total: queue.length,
+        currentTitle: queue[0]?.track.title || '',
+      });
+
+      let downloaded = 0;
+      let failed = 0;
+      let stopped = false;
+
+      try {
+        for (let i = 0; i < queue.length; i++) {
+          if (driveAbortRef.current) {
+            stopped = true;
+            break;
+          }
+          const item = queue[i];
+          setDriveSyncState({
+            mode: 'download',
+            done: i,
+            total: queue.length,
+            currentTitle: item.track.title,
+          });
+          try {
+            await downloadDriveTrackToOffline(token, item);
+            downloaded++;
+            if (downloaded % 5 === 0) {
+              await refreshOfflineList(false);
+            }
+          } catch (err) {
+            if (err instanceof DriveApiError && err.status === 401) {
+              handleDriveError(err);
+              stopped = true;
+              break;
+            }
+            failed++;
+          }
+        }
+      } finally {
+        await refreshOfflineList(false);
+        setDriveSyncState(null);
+        driveSyncRunningRef.current = false;
+      }
+
+      if (stopped && driveAbortRef.current) {
+        showToast(
+          downloaded > 0
+            ? `Download pausado (${downloaded} música(s) já salva(s) neste aparelho).`
+            : 'Download do Google Drive pausado.'
+        );
+      } else if (downloaded > 0) {
+        showToast(
+          failed > 0
+            ? `${downloaded} música(s) baixada(s) do Google Drive (${failed} falhou).`
+            : `${downloaded} música(s) sincronizada(s) do Google Drive para tocar offline!`
+        );
+      } else if (!auto && failed > 0) {
+        showToast('Não foi possível baixar as músicas do Google Drive agora.');
+      }
+    },
+    [drivePendingDownloadItems, handleDriveError, refreshOfflineList, showToast]
+  );
+
+  const handleConnectDrive = useCallback(async () => {
+    setDriveConnecting(true);
+    setDriveError(null);
+    try {
+      const { accessToken } = await requestGoogleDriveAccessToken(driveNeedsConsentRef.current);
+      driveNeedsConsentRef.current = false;
+      const folderId = await ensureDriveRootFolder(accessToken);
+      driveFolderIdRef.current = folderId;
+      const items = await listDriveOfflineTracks(accessToken);
+      setDriveItems(items);
+      setDriveConnected(true);
+
+      const missing = items.filter((item) => !offlineKeys.has(item.key));
+      if (missing.length > 0) {
+        showToast(
+          `Google Drive conectado! Baixando ${missing.length} música(s) automaticamente para este aparelho...`
+        );
+        void handleDownloadAllFromDrive(missing, accessToken, true);
+      } else if (items.length > 0) {
+        showToast(`Google Drive conectado! ${items.length} música(s) já sincronizada(s).`);
+      } else {
+        showToast('Google Drive conectado! Agora você pode enviar seus MP3s para a nuvem.');
+      }
+    } catch (err) {
+      if (err instanceof DriveApiError) {
+        handleDriveError(err);
+        return;
+      }
+      const info = getFirebaseAuthErrorInfo(err);
+      if (info.isPopupClosed) {
+        showToast(info.message);
+        return;
+      }
+      if (info.isUnauthorizedDomain) {
+        setDriveError(info.message);
+        setAuthErrorModal({
+          code: info.code,
+          title: info.title,
+          message: info.message,
+          domain: info.domain,
+        });
+        return;
+      }
+      setDriveError(
+        info.code !== 'unknown'
+          ? info.message
+          : err instanceof Error
+            ? err.message
+            : 'Não foi possível conectar ao Google Drive.'
+      );
+    } finally {
+      setDriveConnecting(false);
+    }
+  }, [handleDownloadAllFromDrive, handleDriveError, offlineKeys, showToast]);
+
+  const handleDisconnectDrive = useCallback(() => {
+    driveAbortRef.current = true;
+    driveFolderIdRef.current = null;
+    clearDriveToken();
+    setDriveConnected(false);
+    setDriveError(null);
+    setDriveItems([]);
+    setDriveBusyKey(null);
+    setDriveSyncState(null);
+    showToast('Google Drive desconectado neste aparelho.');
+  }, [showToast]);
+
+  const handleRefreshDrive = useCallback(async () => {
+    const token = getCachedDriveToken();
+    if (!token) {
+      setDriveConnected(false);
+      setDriveError('Sessão expirada. Conecte o Google Drive novamente.');
+      return;
+    }
+    setDriveConnecting(true);
+    setDriveError(null);
+    try {
+      const items = await listDriveOfflineTracks(token);
+      setDriveItems(items);
+      showToast(`Google Drive atualizado (${items.length} música(s) encontrada(s)).`);
+    } catch (err) {
+      handleDriveError(err);
+    } finally {
+      setDriveConnecting(false);
+    }
+  }, [handleDriveError, showToast]);
+
+  const handleUploadAllToDrive = useCallback(async () => {
+    if (driveSyncRunningRef.current) return;
+    const token = getCachedDriveToken();
+    if (!token) {
+      setDriveConnected(false);
+      setDriveError('Conecte seu Google Drive para enviar suas músicas.');
+      return;
+    }
+    const queue = drivePendingUploadItems;
+    if (queue.length === 0) {
+      showToast('Todas as suas músicas locais já estão no Google Drive!');
+      return;
+    }
+
+    driveAbortRef.current = false;
+    driveSyncRunningRef.current = true;
+    setDriveError(null);
+    setDriveSyncState({
+      mode: 'upload',
+      done: 0,
+      total: queue.length,
+      currentTitle: queue[0]?.track.title || '',
+    });
+
+    let uploadedCount = 0;
+    let failed = 0;
+    let stopped = false;
+
+    try {
+      const folderId = driveFolderIdRef.current || (await ensureDriveRootFolder(token));
+      driveFolderIdRef.current = folderId;
+
+      for (let i = 0; i < queue.length; i++) {
+        if (driveAbortRef.current) {
+          stopped = true;
+          break;
+        }
+        const summary = queue[i];
+        setDriveSyncState({
+          mode: 'upload',
+          done: i,
+          total: queue.length,
+          currentTitle: summary.track.title,
+        });
+        try {
+          const rec = await getOfflineTrackRecord(summary.key);
+          if (!rec) {
+            failed++;
+            continue;
+          }
+          const uploaded = await uploadOfflineRecordToDrive(token, folderId, rec);
+          setDriveItems((prev) =>
+            prev.some((item) => item.key === uploaded.key) ? prev : [uploaded, ...prev]
+          );
+          uploadedCount++;
+        } catch (err) {
+          if (err instanceof DriveApiError) {
+            if (err.status === 401 || err.code === 'quota_exceeded' || err.code === 'api_disabled') {
+              handleDriveError(err);
+              stopped = true;
+              break;
+            }
+          }
+          failed++;
+        }
+      }
+    } catch (err) {
+      handleDriveError(err);
+      stopped = true;
+    } finally {
+      setDriveSyncState(null);
+      driveSyncRunningRef.current = false;
+    }
+
+    if (stopped && driveAbortRef.current) {
+      showToast(
+        uploadedCount > 0
+          ? `Envio pausado (${uploadedCount} música(s) enviada(s) ao Drive).`
+          : 'Envio para o Google Drive pausado.'
+      );
+    } else if (uploadedCount > 0) {
+      showToast(
+        failed > 0
+          ? `${uploadedCount} música(s) enviada(s) ao Google Drive (${failed} falhou).`
+          : `${uploadedCount} música(s) enviada(s) ao Google Drive! Abra no outro aparelho para baixar.`
+      );
+    } else if (failed > 0) {
+      showToast('Não foi possível enviar as músicas ao Google Drive agora.');
+    }
+  }, [drivePendingUploadItems, handleDriveError, showToast]);
+
+  const handleStopDriveSync = useCallback(() => {
+    driveAbortRef.current = true;
+  }, []);
+
+  const handleDeleteAllDriveFiles = useCallback(async () => {
+    const token = getCachedDriveToken();
+    if (!token) {
+      setDriveConnected(false);
+      setDriveError('Conecte o Google Drive para gerenciar os arquivos.');
+      return;
+    }
+    if (driveItems.length === 0) return;
+    setDriveConnecting(true);
+    setDriveError(null);
+    try {
+      const count = await deleteDriveOfflineItems(token, driveItems);
+      setDriveItems([]);
+      showToast(`${count} música(s) removida(s) do Google Drive. Seus arquivos locais continuam intactos.`);
+    } catch (err) {
+      handleDriveError(err);
+    } finally {
+      setDriveConnecting(false);
+    }
+  }, [driveItems, handleDriveError, showToast]);
+
   // Seed existing local offline tracks into cloud offlineIndex once per signed-in user
   useEffect(() => {
     if (!authUser || !offlineLoaded || initialCloudReadyForUid !== authUser.uid) return;
@@ -1797,6 +2178,42 @@ export default function App() {
       }
     },
     [currentTrack, isPlaying, playQueue.length, activeSection, activePlaylist, favorites, tracks, authUser]
+  );
+
+  const handlePlayOrDownloadDriveTrack = useCallback(
+    async (key: string, autoPlay: boolean) => {
+      const item = driveItems.find((d) => d.key === key);
+      if (!item) {
+        showToast('Conecte o Google Drive e envie este arquivo do outro aparelho primeiro.');
+        return;
+      }
+      const token = getCachedDriveToken();
+      if (!token) {
+        setDriveConnected(false);
+        setDriveError('Sessão do Google Drive expirada. Reconecte para baixar esta música.');
+        return;
+      }
+      setDriveBusyKey(key);
+      setDriveError(null);
+      try {
+        const record = await downloadDriveTrackToOffline(token, item);
+        const freshList = await refreshOfflineList(false);
+        const freshSummary = freshList.find((s) => s.key === key);
+        const trackToPlay = freshSummary?.track || record.track;
+        if (autoPlay) {
+          handlePlayToggle(trackToPlay, [trackToPlay]);
+          showToast(`Tocando "${trackToPlay.title}" (salva offline neste aparelho).`);
+        } else {
+          showToast(`"${trackToPlay.title}" salva offline neste aparelho!`);
+        }
+      } catch (err) {
+        const msg = handleDriveError(err);
+        showToast(msg);
+      } finally {
+        setDriveBusyKey(null);
+      }
+    },
+    [driveItems, handleDriveError, handlePlayToggle, refreshOfflineList, showToast]
   );
 
   const handlePlayStep = useCallback(
@@ -2210,6 +2627,14 @@ export default function App() {
           }
         }
         await refreshOfflineList(false);
+        if (getCachedDriveToken() && records.length > 0) {
+          void (async () => {
+            for (const rec of records) {
+              if (!rec.isImported) continue;
+              await uploadRecordToDriveInBackground(rec);
+            }
+          })();
+        }
         if (records.length > 0) {
           const { playlistName } = appendTracksToOfflineTarget(records.map((r) => r.track));
           showToast(
@@ -2227,7 +2652,7 @@ export default function App() {
         setImportProgress(null);
       }
     },
-    [authUser, refreshOfflineList, appendTracksToOfflineTarget, showToast]
+    [authUser, refreshOfflineList, appendTracksToOfflineTarget, showToast, uploadRecordToDriveInBackground]
   );
 
   const handleBatchDeleteOffline = useCallback(
@@ -2442,6 +2867,9 @@ export default function App() {
               setSyncStatus('error');
             });
           }
+          if (getCachedDriveToken()) {
+            void uploadRecordToDriveInBackground(record);
+          }
         } catch {
           failed += 1;
         }
@@ -2460,7 +2888,7 @@ export default function App() {
         showToast('Nenhum arquivo de áudio válido selecionado.');
       }
     },
-    [authUser, refreshOfflineList, appendTracksToOfflineTarget, showToast]
+    [authUser, refreshOfflineList, appendTracksToOfflineTarget, showToast, uploadRecordToDriveInBackground]
   );
 
   const handleImportDetectedTracks = useCallback(
@@ -2492,6 +2920,9 @@ export default function App() {
               setSyncError(getFriendlyCloudError(err));
               setSyncStatus('error');
             });
+          }
+          if (getCachedDriveToken()) {
+            void uploadRecordToDriveInBackground(record);
           }
           const list = byFolder.get(item.folderName) || [];
           list.push(record.track);
@@ -2618,6 +3049,7 @@ export default function App() {
       refreshOfflineList,
       handleUploadTargetChange,
       showToast,
+      uploadRecordToDriveInBackground,
     ]
   );
 
@@ -3601,6 +4033,23 @@ export default function App() {
                 onExportAllBackupZip={handleExportAllOfflineBackupZip}
                 onImportBackupZip={handleImportOfflineBackupZip}
                 remoteOnlyLocalItems={remoteOnlyLocalItems}
+                driveConnected={driveConnected}
+                driveConnecting={driveConnecting}
+                driveError={driveError}
+                driveItemCount={driveItems.length}
+                drivePendingUploadCount={drivePendingUploadItems.length}
+                drivePendingDownloadCount={drivePendingDownloadItems.length}
+                driveAvailableKeys={driveAvailableKeys}
+                driveBusyKey={driveBusyKey}
+                driveSyncState={driveSyncState}
+                onConnectDrive={handleConnectDrive}
+                onDisconnectDrive={handleDisconnectDrive}
+                onRefreshDrive={handleRefreshDrive}
+                onUploadAllToDrive={handleUploadAllToDrive}
+                onDownloadAllFromDrive={() => void handleDownloadAllFromDrive()}
+                onStopDriveSync={handleStopDriveSync}
+                onPlayOrDownloadDriveTrack={handlePlayOrDownloadDriveTrack}
+                onDeleteAllDriveFiles={handleDeleteAllDriveFiles}
               />
             )}
 

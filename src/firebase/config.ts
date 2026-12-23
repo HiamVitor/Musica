@@ -21,6 +21,10 @@ import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
+const FIRESTORE_DATABASE_ID =
+  (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+  'ai-studio-acervosonoro-4e657262-c952-41d2-87bc-a41f086e27fe';
+
 function initOfflineFirestore(): Firestore {
   try {
     return initializeFirestore(
@@ -30,10 +34,10 @@ function initOfflineFirestore(): Firestore {
           tabManager: persistentMultipleTabManager(),
         }),
       },
-      firebaseConfig.firestoreDatabaseId
+      FIRESTORE_DATABASE_ID
     );
   } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    return getFirestore(app, FIRESTORE_DATABASE_ID);
   }
 }
 
@@ -42,18 +46,31 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-export const SCOPES = ['https://www.googleapis.com/auth/youtube.force-ssl'];
+export const SCOPES = [
+  'https://www.googleapis.com/auth/youtube.force-ssl',
+  'https://www.googleapis.com/auth/drive.file',
+];
+
+const YOUTUBE_SCOPES = ['https://www.googleapis.com/auth/youtube.force-ssl'];
+const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'];
 
 const youtubeGoogleProvider = new GoogleAuthProvider();
-for (const scope of SCOPES) {
+for (const scope of YOUTUBE_SCOPES) {
   youtubeGoogleProvider.addScope(scope);
 }
 
+const driveGoogleProvider = new GoogleAuthProvider();
+for (const scope of DRIVE_SCOPES) {
+  driveGoogleProvider.addScope(scope);
+}
+
 let cachedYouTubeAccessToken: string | null = null;
+let cachedDriveAccessToken: string | null = null;
 
 onAuthStateChanged(auth, (user) => {
   if (!user) {
     cachedYouTubeAccessToken = null;
+    cachedDriveAccessToken = null;
   }
 });
 
@@ -63,6 +80,14 @@ export function getCachedYouTubeToken(): string | null {
 
 export function clearYouTubeToken(): void {
   cachedYouTubeAccessToken = null;
+}
+
+export function getCachedDriveToken(): string | null {
+  return cachedDriveAccessToken;
+}
+
+export function clearDriveToken(): void {
+  cachedDriveAccessToken = null;
 }
 
 export async function requestYouTubeAccessToken(
@@ -79,6 +104,23 @@ export async function requestYouTubeAccessToken(
     throw new Error('Não foi possível obter autorização do YouTube.');
   }
   cachedYouTubeAccessToken = credential.accessToken;
+  return { user: result.user, accessToken: credential.accessToken };
+}
+
+export async function requestGoogleDriveAccessToken(
+  forceConsent = false
+): Promise<{ user: User; accessToken: string }> {
+  if (forceConsent) {
+    driveGoogleProvider.setCustomParameters({ prompt: 'consent select_account' });
+  } else {
+    driveGoogleProvider.setCustomParameters({ prompt: 'select_account' });
+  }
+  const result = await signInWithPopup(auth, driveGoogleProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (!credential?.accessToken) {
+    throw new Error('Não foi possível obter autorização do Google Drive.');
+  }
+  cachedDriveAccessToken = credential.accessToken;
   return { user: result.user, accessToken: credential.accessToken };
 }
 
