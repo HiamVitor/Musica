@@ -615,7 +615,9 @@ export function OfflineLibrarySection({
                     Sincronizar MP3s locais pelo Google Drive
                   </p>
                   <p className="mt-0.5 text-xs leading-relaxed text-[#9CA3AF]">
-                    Salve seus MP3s e capas na pasta &ldquo;Acervo Sonoro Offline&rdquo; do seu Google Drive (15 GB grátis) para baixar e tocar automaticamente em qualquer aparelho — mesmo sem o arquivo salvo antes.
+                    {userEmail
+                      ? `Sua conta (${userEmail}) permanece conectada até você sair. Por segurança do navegador, ao recarregar a página confirme em 1 clique para reativar YouTube e Google Drive com o mesmo e-mail.`
+                      : 'Salve seus MP3s e capas na pasta "Acervo Sonoro Offline" do seu Google Drive (15 GB grátis) para baixar e tocar automaticamente em qualquer aparelho.'}
                   </p>
                   {driveError && (
                     <p className="mt-1.5 text-xs font-medium text-red-300">{driveError}</p>
@@ -633,7 +635,11 @@ export function OfflineLibrarySection({
                 ) : (
                   <Cloud className="h-4 w-4" />
                 )}
-                {driveConnecting ? 'Conectando...' : 'Conectar Google Drive'}
+                {driveConnecting
+                  ? 'Conectando...'
+                  : driveError
+                    ? 'Reconectar (mesmo e-mail)'
+                    : 'Reativar Drive e YouTube'}
               </button>
             </div>
           ) : (

@@ -80,15 +80,19 @@ import {
 } from './utils/trackFilterSort.ts';
 import {
   auth,
+  clearAllGoogleTokens,
   clearDriveToken,
   clearYouTubeToken,
+  extractGoogleAccessTokenFromResult,
   flushCloudSync,
   getCachedDriveToken,
   getCachedYouTubeToken,
   getFirebaseAuthErrorInfo,
   googleProvider,
+  prepareGoogleProvider,
   requestGoogleDriveAccessToken,
   requestYouTubeAccessToken,
+  setUnifiedGoogleToken,
 } from './firebase/config.ts';
 import {
   DriveApiError,
@@ -279,6 +283,8 @@ export default function App() {
   const driveAbortRef = useRef(false);
   const driveSyncRunningRef = useRef(false);
   const driveNeedsConsentRef = useRef(false);
+  const [pendingUnifiedToken, setPendingUnifiedToken] = useState<string | null>(null);
+  const offlineKeysRef = useRef<Set<string>>(new Set());
   const syncMetaRef = useRef<
     Record<
       'playlists' | 'favorites' | 'downloads' | 'recent' | 'prefs' | 'offlineIndex',
@@ -580,7 +586,18 @@ export default function App() {
     getRedirectResult(auth)
       .then((res) => {
         if (res?.user) {
-          showToast('Conta conectada! Sincronizando com seus outros dispositivos...');
+          const accessToken = extractGoogleAccessTokenFromResult(res);
+          if (accessToken) {
+            setUnifiedGoogleToken(accessToken);
+            setYtNeedsAuth(false);
+            setYtError(null);
+            setPendingUnifiedToken(accessToken);
+          }
+          showToast(
+            accessToken
+              ? 'Conta, YouTube e Google Drive conectados! Sincronizando...'
+              : 'Conta conectada! Sincronizando com seus outros dispositivos...'
+          );
         }
       })
       .catch((err) => {
@@ -930,8 +947,18 @@ export default function App() {
     const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
 
     try {
-      await signInWithPopup(auth, googleProvider);
-      showToast('Conta conectada! Sincronizando com seus outros dispositivos...');
+      prepareGoogleProvider(false, auth.currentUser?.email ?? null);
+      const result = await signInWithPopup(auth, googleProvider);
+      const accessToken = extractGoogleAccessTokenFromResult(result);
+      if (accessToken) {
+        setUnifiedGoogleToken(accessToken);
+        setYtNeedsAuth(false);
+        setYtError(null);
+        setPendingUnifiedToken(accessToken);
+        showToast('Conta, YouTube e Google Drive conectados! Sincronizando...');
+      } else {
+        showToast('Conta conectada! Sincronizando com seus outros dispositivos...');
+      }
     } catch (err) {
       const info = getFirebaseAuthErrorInfo(err);
       console.error('Google Sign-In error:', info.code, err);
@@ -940,6 +967,7 @@ export default function App() {
         if (!isInsideIframe) {
           showToast('Abrindo login em tela cheia...');
           try {
+            prepareGoogleProvider(false, auth.currentUser?.email ?? null);
             await signInWithRedirect(auth, googleProvider);
             return;
           } catch (redirectErr) {
@@ -993,14 +1021,15 @@ export default function App() {
       driveAbortRef.current = true;
       driveFolderIdRef.current = null;
       driveNeedsConsentRef.current = false;
-      clearYouTubeToken();
-      clearDriveToken();
+      clearAllGoogleTokens();
+      setPendingUnifiedToken(null);
       setDriveConnected(false);
       setDriveConnecting(false);
       setDriveError(null);
       setDriveItems([]);
       setDriveBusyKey(null);
       setDriveSyncState(null);
+      setYtNeedsAuth(isKnownStaticHost());
       setCloudOfflineIndex([]);
       setOfflineSyncState(null);
       setSyncError(null);
@@ -1226,6 +1255,9 @@ export default function App() {
       const { accessToken } = await requestYouTubeAccessToken(forceConsent);
       const queryToRun = (ytQuery || 'Djavan oficial').trim();
       setYtNeedsAuth(false);
+      if (!driveConnected) {
+        setPendingUnifiedToken(accessToken);
+      }
       const tracksFound = await searchYouTubeViaOAuth(queryToRun, accessToken, 20);
       setYtResults(tracksFound);
     } catch (err) {
@@ -1264,7 +1296,7 @@ export default function App() {
     } finally {
       setYtLoading(false);
     }
-  }, [ytQuery, showToast]);
+  }, [ytQuery, driveConnected, showToast]);
 
   // Load initial curated original YouTube tracks when opening the YouTube tab for the first time
   useEffect(() => {
@@ -1439,6 +1471,9 @@ export default function App() {
   }, [refreshOfflineList]);
 
   const offlineKeys = useMemo(() => new Set(offlineItems.map((i) => i.key)), [offlineItems]);
+  useEffect(() => {
+    offlineKeysRef.current = offlineKeys;
+  }, [offlineKeys]);
 
   const pendingCloudCatalogItems = useMemo(
     () =>
@@ -1655,29 +1690,59 @@ export default function App() {
     [drivePendingDownloadItems, handleDriveError, refreshOfflineList, showToast]
   );
 
+  const activateDriveWithToken = useCallback(
+    async (accessToken: string, options?: { quietIfEmpty?: boolean }) => {
+      setDriveConnecting(true);
+      setDriveError(null);
+      try {
+        const folderId = await ensureDriveRootFolder(accessToken);
+        driveFolderIdRef.current = folderId;
+        const items = await listDriveOfflineTracks(accessToken);
+        setDriveItems(items);
+        setDriveConnected(true);
+        setYtNeedsAuth(false);
+        setYtError(null);
+
+        const missing = items.filter((item) => !offlineKeysRef.current.has(item.key));
+        if (missing.length > 0) {
+          showToast(
+            `Google Drive conectado! Baixando ${missing.length} música(s) automaticamente para este aparelho...`
+          );
+          void handleDownloadAllFromDrive(missing, accessToken, true);
+        } else if (!options?.quietIfEmpty) {
+          if (items.length > 0) {
+            showToast(`Google Drive conectado! ${items.length} música(s) já sincronizada(s).`);
+          } else {
+            showToast('Google Drive conectado! Agora você pode enviar seus MP3s para a nuvem.');
+          }
+        }
+      } catch (err) {
+        handleDriveError(err);
+      } finally {
+        setDriveConnecting(false);
+      }
+    },
+    [handleDownloadAllFromDrive, handleDriveError, showToast]
+  );
+
+  useEffect(() => {
+    if (!pendingUnifiedToken) return;
+    const token = pendingUnifiedToken;
+    setPendingUnifiedToken(null);
+    void activateDriveWithToken(token, { quietIfEmpty: true });
+  }, [pendingUnifiedToken, activateDriveWithToken]);
+
   const handleConnectDrive = useCallback(async () => {
     setDriveConnecting(true);
     setDriveError(null);
+    let handedOff = false;
     try {
       const { accessToken } = await requestGoogleDriveAccessToken(driveNeedsConsentRef.current);
       driveNeedsConsentRef.current = false;
-      const folderId = await ensureDriveRootFolder(accessToken);
-      driveFolderIdRef.current = folderId;
-      const items = await listDriveOfflineTracks(accessToken);
-      setDriveItems(items);
-      setDriveConnected(true);
-
-      const missing = items.filter((item) => !offlineKeys.has(item.key));
-      if (missing.length > 0) {
-        showToast(
-          `Google Drive conectado! Baixando ${missing.length} música(s) automaticamente para este aparelho...`
-        );
-        void handleDownloadAllFromDrive(missing, accessToken, true);
-      } else if (items.length > 0) {
-        showToast(`Google Drive conectado! ${items.length} música(s) já sincronizada(s).`);
-      } else {
-        showToast('Google Drive conectado! Agora você pode enviar seus MP3s para a nuvem.');
-      }
+      setYtNeedsAuth(false);
+      setYtError(null);
+      handedOff = true;
+      await activateDriveWithToken(accessToken);
     } catch (err) {
       if (err instanceof DriveApiError) {
         handleDriveError(err);
@@ -1706,9 +1771,11 @@ export default function App() {
             : 'Não foi possível conectar ao Google Drive.'
       );
     } finally {
-      setDriveConnecting(false);
+      if (!handedOff) {
+        setDriveConnecting(false);
+      }
     }
-  }, [handleDownloadAllFromDrive, handleDriveError, offlineKeys, showToast]);
+  }, [activateDriveWithToken, handleDriveError, showToast]);
 
   const handleDisconnectDrive = useCallback(() => {
     driveAbortRef.current = true;
@@ -3744,10 +3811,14 @@ export default function App() {
                 {!ytLoading && ytNeedsAuth && !ytError && (
                   <div className="rounded-xl border border-white/[0.12] bg-[#0B0D12] px-6 py-10 text-center space-y-3">
                     <p className="text-sm font-semibold text-white">
-                      Conecte sua conta do YouTube para pesquisar neste endereço
+                      {authUser
+                        ? 'Reative sua sessão Google para buscar no YouTube'
+                        : 'Conecte sua conta Google para liberar YouTube e Google Drive'}
                     </p>
                     <p className="mx-auto max-w-md text-xs text-[#9CA3AF]">
-                      Nesta versão publicada (sem servidor próprio), a busca por nome usa a API oficial do YouTube via sua conta Google — ou cole qualquer link/ID de vídeo na barra acima para tocar direto.
+                      {authUser
+                        ? `Sua conta (${authUser.email}) continua conectada. Clique abaixo para renovar YouTube e Google Drive em 1 clique com o mesmo e-mail — ou cole qualquer link/ID de vídeo na barra acima.`
+                        : 'Ao entrar com Google uma única vez, o mesmo e-mail já conecta o site, a busca no YouTube e a sincronização do Google Drive.'}
                     </p>
                     <button
                       type="button"
@@ -3755,7 +3826,7 @@ export default function App() {
                       className="inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
                     >
                       <Youtube className="h-4 w-4" />
-                      Conectar YouTube para buscar
+                      {authUser ? 'Reativar YouTube e Drive' : 'Entrar com Google'}
                     </button>
                   </div>
                 )}

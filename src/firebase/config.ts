@@ -43,26 +43,19 @@ function initOfflineFirestore(): Firestore {
 
 export const db = initOfflineFirestore();
 export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
-
 export const SCOPES = [
   'https://www.googleapis.com/auth/youtube.force-ssl',
   'https://www.googleapis.com/auth/drive.file',
 ];
 
-const YOUTUBE_SCOPES = ['https://www.googleapis.com/auth/youtube.force-ssl'];
-const DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'];
-
-const youtubeGoogleProvider = new GoogleAuthProvider();
-for (const scope of YOUTUBE_SCOPES) {
-  youtubeGoogleProvider.addScope(scope);
+export const googleProvider = new GoogleAuthProvider();
+for (const scope of SCOPES) {
+  googleProvider.addScope(scope);
 }
-
-const driveGoogleProvider = new GoogleAuthProvider();
-for (const scope of DRIVE_SCOPES) {
-  driveGoogleProvider.addScope(scope);
-}
+googleProvider.setCustomParameters({
+  prompt: 'select_account',
+  include_granted_scopes: 'true',
+});
 
 let cachedYouTubeAccessToken: string | null = null;
 let cachedDriveAccessToken: string | null = null;
@@ -73,6 +66,55 @@ onAuthStateChanged(auth, (user) => {
     cachedDriveAccessToken = null;
   }
 });
+
+export function prepareGoogleProvider(
+  forceConsent = false,
+  loginHint?: string | null
+): void {
+  const params: Record<string, string> = {
+    include_granted_scopes: 'true',
+  };
+  if (forceConsent) {
+    params.prompt = loginHint ? 'consent' : 'consent select_account';
+  } else {
+    params.prompt = loginHint ? 'none' : 'select_account';
+  }
+  if (loginHint) {
+    params.login_hint = loginHint;
+  }
+  // Firebase popup auth works most reliably without prompt='none' across third-party iframes
+  if (params.prompt === 'none') {
+    params.prompt = 'select_account';
+  }
+  googleProvider.setCustomParameters(params);
+}
+
+export function extractGoogleAccessTokenFromResult(
+  result: { user: User } | Parameters<typeof GoogleAuthProvider.credentialFromResult>[0]
+): string | null {
+  try {
+    const credential = GoogleAuthProvider.credentialFromResult(
+      result as Parameters<typeof GoogleAuthProvider.credentialFromResult>[0]
+    );
+    return credential?.accessToken || null;
+  } catch {
+    return null;
+  }
+}
+
+export function setUnifiedGoogleToken(accessToken: string | null): void {
+  cachedYouTubeAccessToken = accessToken;
+  cachedDriveAccessToken = accessToken;
+}
+
+export function getCachedUnifiedGoogleToken(): string | null {
+  return cachedDriveAccessToken || cachedYouTubeAccessToken;
+}
+
+export function clearAllGoogleTokens(): void {
+  cachedYouTubeAccessToken = null;
+  cachedDriveAccessToken = null;
+}
 
 export function getCachedYouTubeToken(): string | null {
   return cachedYouTubeAccessToken;
@@ -90,38 +132,31 @@ export function clearDriveToken(): void {
   cachedDriveAccessToken = null;
 }
 
+export async function requestUnifiedGoogleAccessToken(
+  forceConsent = false,
+  loginHint?: string | null
+): Promise<{ user: User; accessToken: string }> {
+  const hint = loginHint ?? auth.currentUser?.email ?? null;
+  prepareGoogleProvider(forceConsent, hint);
+  const result = await signInWithPopup(auth, googleProvider);
+  const accessToken = extractGoogleAccessTokenFromResult(result);
+  if (!accessToken) {
+    throw new Error('Não foi possível obter autorização da conta Google.');
+  }
+  setUnifiedGoogleToken(accessToken);
+  return { user: result.user, accessToken };
+}
+
 export async function requestYouTubeAccessToken(
   forceConsent = false
 ): Promise<{ user: User; accessToken: string }> {
-  if (forceConsent) {
-    youtubeGoogleProvider.setCustomParameters({ prompt: 'consent select_account' });
-  } else {
-    youtubeGoogleProvider.setCustomParameters({ prompt: 'select_account' });
-  }
-  const result = await signInWithPopup(auth, youtubeGoogleProvider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  if (!credential?.accessToken) {
-    throw new Error('Não foi possível obter autorização do YouTube.');
-  }
-  cachedYouTubeAccessToken = credential.accessToken;
-  return { user: result.user, accessToken: credential.accessToken };
+  return requestUnifiedGoogleAccessToken(forceConsent, auth.currentUser?.email ?? null);
 }
 
 export async function requestGoogleDriveAccessToken(
   forceConsent = false
 ): Promise<{ user: User; accessToken: string }> {
-  if (forceConsent) {
-    driveGoogleProvider.setCustomParameters({ prompt: 'consent select_account' });
-  } else {
-    driveGoogleProvider.setCustomParameters({ prompt: 'select_account' });
-  }
-  const result = await signInWithPopup(auth, driveGoogleProvider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-  if (!credential?.accessToken) {
-    throw new Error('Não foi possível obter autorização do Google Drive.');
-  }
-  cachedDriveAccessToken = credential.accessToken;
-  return { user: result.user, accessToken: credential.accessToken };
+  return requestUnifiedGoogleAccessToken(forceConsent, auth.currentUser?.email ?? null);
 }
 
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
