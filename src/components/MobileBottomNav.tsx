@@ -35,7 +35,11 @@ export function MobileBottomNav({
   const isOther = ['playlist', 'smart', 'recentes', 'historico'].includes(activeSection);
 
   const showSyncDot =
-    user && (syncStatus === 'pending' || syncStatus === 'offline' || syncStatus === 'syncing');
+    user &&
+    (syncStatus === 'pending' ||
+      syncStatus === 'offline' ||
+      syncStatus === 'syncing' ||
+      syncStatus === 'error');
 
   return (
     <nav
@@ -120,7 +124,11 @@ export function MobileBottomNav({
             {showSyncDot && (
               <span
                 className={`absolute -top-0.5 -right-1 h-2 w-2 rounded-full ring-2 ring-[#0B0D12] ${
-                  syncStatus === 'syncing' ? 'animate-pulse bg-[#60A5FA]' : 'bg-amber-400'
+                  syncStatus === 'syncing'
+                    ? 'animate-pulse bg-[#60A5FA]'
+                    : syncStatus === 'error'
+                      ? 'bg-red-400'
+                      : 'bg-amber-400'
                 }`}
               />
             )}

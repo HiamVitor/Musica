@@ -9,6 +9,7 @@ export interface DeviceLayout {
   isMobile: boolean;
   isTablet: boolean;
   isDesktop: boolean;
+  isMobileDesktopMode: boolean;
   isTouch: boolean;
   isCompactHeight: boolean;
   width: number;
@@ -23,6 +24,7 @@ function readViewportMetrics(): DeviceLayout {
       isMobile: false,
       isTablet: false,
       isDesktop: true,
+      isMobileDesktopMode: false,
       isTouch: false,
       isCompactHeight: false,
       width: 1280,
@@ -44,8 +46,13 @@ function readViewportMetrics(): DeviceLayout {
     isTouch = false;
   }
 
+  // Android/iOS browsers with "Desktop site" enabled report ~980px wide with tall phone aspect ratios (>= 1.55)
+  const aspectRatio = width > 0 ? height / width : 1;
+  const isMobileDesktopMode =
+    isTouch && orientation === 'portrait' && width >= 640 && aspectRatio >= 1.55;
+
   let device: DeviceTier;
-  if (width < 768) {
+  if (width < 768 || isMobileDesktopMode) {
     device = 'mobile';
   } else if (width < 1024 || (isTouch && width < 1180 && orientation === 'portrait')) {
     device = 'tablet';
@@ -61,6 +68,7 @@ function readViewportMetrics(): DeviceLayout {
     isMobile: device === 'mobile',
     isTablet: device === 'tablet',
     isDesktop: device === 'desktop',
+    isMobileDesktopMode,
     isTouch,
     isCompactHeight,
     width,
@@ -75,6 +83,7 @@ function applyRootAttributes(layout: DeviceLayout) {
   root.setAttribute('data-orientation', layout.orientation);
   root.setAttribute('data-touch', layout.isTouch ? 'true' : 'false');
   root.setAttribute('data-compact-height', layout.isCompactHeight ? 'true' : 'false');
+  root.setAttribute('data-mobile-desktop', layout.isMobileDesktopMode ? 'true' : 'false');
 }
 
 export function useDeviceLayout(): DeviceLayout {

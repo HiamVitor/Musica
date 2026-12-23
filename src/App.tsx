@@ -104,6 +104,8 @@ import {
   deleteCloudOfflineEntriesBatch,
   deleteCloudOfflineEntry,
   deleteCloudPlaylist,
+  getFriendlyCloudError,
+  loadCloudOfflineIndex,
   removeCloudFavorite,
   saveCloudPlaylist,
   saveCloudPreferences,
@@ -158,6 +160,7 @@ import {
   getOfflineTrackRecord,
   getStorageStatus,
   importLocalAudioFile,
+  importOfflineBackupFromZip,
   listOfflineTracks,
   type DetectedFolderTrack,
   type OfflineTrackSummary,
@@ -234,14 +237,19 @@ export default function App() {
     canRetryRedirect?: boolean;
   } | null>(null);
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('idle');
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [initialCloudReadyForUid, setInitialCloudReadyForUid] = useState<string | null>(null);
   const knownCloudPlaylistIdsRef = useRef<Set<string>>(new Set());
   const prefsExistInCloudRef = useRef(false);
   const lastSyncedPrefsJsonRef = useRef<string>('');
   const seededLocalForUidRef = useRef<string | null>(null);
+  const favoritesSeededForUidRef = useRef<string | null>(null);
+  const preLoginFavoritesRef = useRef<MusicTrack[]>([]);
+  const preLoginPlaylistsRef = useRef<Playlist[]>([]);
   const offlineSeededForUidRef = useRef<string | null>(null);
   const offlineAttemptedKeysRef = useRef<Set<string>>(new Set());
   const offlineSyncRunningRef = useRef(false);
+  const [offlineLoaded, setOfflineLoaded] = useState(false);
   const [cloudOfflineIndex, setCloudOfflineIndex] = useState<CloudOfflineIndexItem[]>([]);
   const [offlineSyncState, setOfflineSyncState] = useState<OfflineCloudSyncState | null>(null);
   const syncMetaRef = useRef<
@@ -591,8 +599,12 @@ export default function App() {
       prefs: { fromCache: true, hasPendingWrites: false, ready: false },
       offlineIndex: { fromCache: true, hasPendingWrites: false, ready: false },
     };
+    preLoginFavoritesRef.current = loadJsonStorage<MusicTrack[]>(FAVORITES_STORAGE_KEY, []);
+    preLoginPlaylistsRef.current = loadJsonStorage<Playlist[]>(PLAYLISTS_STORAGE_KEY, []);
+    favoritesSeededForUidRef.current = null;
     offlineSeededForUidRef.current = null;
     offlineAttemptedKeysRef.current.clear();
+    setSyncError(null);
     setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'syncing');
 
     const markReadyAndUpdate = (
@@ -600,6 +612,9 @@ export default function App() {
       meta: CloudSyncMeta
     ) => {
       syncMetaRef.current[key] = { ...meta, ready: true };
+      if (!meta.fromCache) {
+        setSyncError(null);
+      }
       recomputeSyncStatus();
       const allReady = Object.values(syncMetaRef.current).every((m) => m.ready);
       if (allReady) {
@@ -609,7 +624,13 @@ export default function App() {
 
     const handleSubError = (err: unknown) => {
       console.error('Cloud listener error:', err);
-      setSyncStatus(typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'idle');
+      const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+      if (isOffline) {
+        setSyncStatus('offline');
+      } else {
+        setSyncError(getFriendlyCloudError(err));
+        setSyncStatus('error');
+      }
     };
 
     const unsubPlaylists = subscribeCloudPlaylists(
@@ -651,12 +672,24 @@ export default function App() {
     const unsubFavorites = subscribeCloudFavorites(
       uid,
       ({ data: cloudFavs, meta }) => {
-        if (cloudFavs.length > 0 || !meta.fromCache) {
+        if (cloudFavs.length > 0) {
+          favoritesSeededForUidRef.current = uid;
           setFavorites((prev) => {
             const cloudKeys = new Set(cloudFavs.map(trackKey));
             const localOnly = prev.filter((f) => f.source === 'local' && !cloudKeys.has(trackKey(f)));
             return localOnly.length > 0 ? [...cloudFavs, ...localOnly] : cloudFavs;
           });
+        } else if (!meta.fromCache) {
+          // If the cloud account has 0 favorites on first server snapshot, preserve pre-login
+          // local favorites so the one-time seed uploads them instead of wiping them.
+          const hasPreLoginCatalogFavs = preLoginFavoritesRef.current.some(
+            (f) => f.source !== 'local'
+          );
+          if (favoritesSeededForUidRef.current !== uid && hasPreLoginCatalogFavs) {
+            setFavorites((prev) => (prev.length > 0 ? prev : preLoginFavoritesRef.current));
+          } else {
+            setFavorites((prev) => prev.filter((f) => f.source === 'local'));
+          }
         }
         markReadyAndUpdate('favorites', meta);
       },
@@ -772,8 +805,11 @@ export default function App() {
 
     const seedIfEmpty = async () => {
       try {
-        if (knownCloudPlaylistIdsRef.current.size === 0) {
-          const localPls = loadJsonStorage<Playlist[]>(PLAYLISTS_STORAGE_KEY, []);
+        if (knownCloudPlaylistIdsRef.current.size === 0 && !syncMetaRef.current.playlists.fromCache) {
+          const localPls =
+            preLoginPlaylistsRef.current.length > 0
+              ? preLoginPlaylistsRef.current
+              : loadJsonStorage<Playlist[]>(PLAYLISTS_STORAGE_KEY, []);
           for (const pl of localPls.slice(0, 20)) {
             if (pl.tracks.some((t) => t.source !== 'local') || pl.name.trim().toLowerCase() !== 'offline') {
               await saveCloudPlaylist(uid, pl, false);
@@ -781,15 +817,18 @@ export default function App() {
             }
           }
         }
-        if (syncMetaRef.current.favorites.ready && favorites.length > 0 && !syncMetaRef.current.favorites.fromCache) {
-          const localFavs = loadJsonStorage<MusicTrack[]>(FAVORITES_STORAGE_KEY, []);
-          if (localFavs.length > 0 && favorites.every((f) => f.source === 'local')) {
-            for (const fav of localFavs.slice(0, 40)) {
-              await addCloudFavorite(uid, fav);
-            }
+        if (
+          syncMetaRef.current.favorites.ready &&
+          !syncMetaRef.current.favorites.fromCache &&
+          favoritesSeededForUidRef.current !== uid
+        ) {
+          favoritesSeededForUidRef.current = uid;
+          const localFavs = preLoginFavoritesRef.current.filter((f) => f.source !== 'local');
+          for (const fav of localFavs.slice(0, 60)) {
+            await addCloudFavorite(uid, fav);
           }
         }
-        if (!prefsExistInCloudRef.current) {
+        if (!prefsExistInCloudRef.current && !syncMetaRef.current.prefs.fromCache) {
           const currentPrefs: Omit<CloudUserPreferences, 'updatedAt'> = {
             accentTheme,
             visualizerStyle,
@@ -800,11 +839,13 @@ export default function App() {
           prefsExistInCloudRef.current = true;
         }
       } catch (err) {
-        console.warn('Initial cloud seed skipped:', err);
+        console.warn('Initial cloud seed error:', err);
+        setSyncError(getFriendlyCloudError(err));
+        setSyncStatus('error');
       }
     };
     void seedIfEmpty();
-  }, [authUser, initialCloudReadyForUid, accentTheme, visualizerStyle, audioPrefs, favorites, serializePrefs]);
+  }, [authUser, initialCloudReadyForUid, accentTheme, visualizerStyle, audioPrefs, serializePrefs]);
 
   // Debounced preference sync to Firestore (works offline via IndexedDB queue)
   useEffect(() => {
@@ -925,6 +966,8 @@ export default function App() {
       clearYouTubeToken();
       setCloudOfflineIndex([]);
       setOfflineSyncState(null);
+      setSyncError(null);
+      favoritesSeededForUidRef.current = null;
       offlineSeededForUidRef.current = null;
       offlineAttemptedKeysRef.current.clear();
       await signOut(auth);
@@ -1269,6 +1312,7 @@ export default function App() {
       .map((i) => i.artworkObjectUrl)
       .filter((u): u is string => Boolean(u));
     setOfflineItems(items);
+    setOfflineLoaded(true);
 
     if (reconcilePlaylists && items.length > 0) {
       const byKey = new Map(items.map((i) => [i.key, i.track]));
@@ -1435,27 +1479,39 @@ export default function App() {
 
   // Seed existing local offline tracks into cloud offlineIndex once per signed-in user
   useEffect(() => {
-    if (!authUser || initialCloudReadyForUid !== authUser.uid) return;
+    if (!authUser || !offlineLoaded || initialCloudReadyForUid !== authUser.uid) return;
+    if (syncMetaRef.current.offlineIndex.fromCache) return;
     if (offlineSeededForUidRef.current === authUser.uid) return;
-    if (offlineItems.length === 0) return;
+    if (offlineItems.length === 0) {
+      offlineSeededForUidRef.current = authUser.uid;
+      return;
+    }
     offlineSeededForUidRef.current = authUser.uid;
     const uid = authUser.uid;
     const cloudKeys = new Set(cloudOfflineIndex.map((e) => e.key));
     const missingInCloud = offlineItems.filter((item) => !cloudKeys.has(item.key));
     if (missingInCloud.length === 0) return;
     const seed = async () => {
-      for (const item of missingInCloud.slice(0, 100)) {
+      let firstError: unknown = null;
+      for (const item of missingInCloud.slice(0, 120)) {
         try {
           await upsertCloudOfflineEntry(uid, item.track, item.sizeBytes, item.isImported);
-        } catch {}
+        } catch (err) {
+          if (!firstError) firstError = err;
+        }
+      }
+      if (firstError) {
+        console.error('Offline index seed error:', firstError);
+        setSyncError(getFriendlyCloudError(firstError));
+        setSyncStatus('error');
       }
     };
     void seed();
-  }, [authUser, initialCloudReadyForUid, offlineItems, cloudOfflineIndex]);
+  }, [authUser, offlineLoaded, initialCloudReadyForUid, offlineItems, cloudOfflineIndex]);
 
   // Automatically background-download missing catalog offline tracks from user's account
   useEffect(() => {
-    if (!authUser || initialCloudReadyForUid !== authUser.uid) return;
+    if (!authUser || !offlineLoaded || initialCloudReadyForUid !== authUser.uid) return;
     if (offlineSyncRunningRef.current) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     const toDownload = pendingCloudCatalogItems.filter(
@@ -1463,7 +1519,7 @@ export default function App() {
     );
     if (toDownload.length === 0) return;
     void runCloudOfflineAutoDownload(toDownload, false);
-  }, [authUser, initialCloudReadyForUid, pendingCloudCatalogItems, runCloudOfflineAutoDownload]);
+  }, [authUser, offlineLoaded, initialCloudReadyForUid, pendingCloudCatalogItems, runCloudOfflineAutoDownload]);
 
   const handleDownloadPendingCloud = useCallback(() => {
     if (pendingCloudCatalogItems.length === 0) {
@@ -1475,6 +1531,50 @@ export default function App() {
     }
     void runCloudOfflineAutoDownload(pendingCloudCatalogItems, true);
   }, [pendingCloudCatalogItems, runCloudOfflineAutoDownload, showToast]);
+
+  const handleRefreshCloudOffline = useCallback(async () => {
+    if (!authUser) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setSyncStatus('offline');
+      showToast('Sem internet agora. Conecte-se para sincronizar com a nuvem.');
+      return;
+    }
+    setSyncStatus('syncing');
+    setSyncError(null);
+    try {
+      await flushCloudSync();
+      const cloudList = await loadCloudOfflineIndex(authUser.uid);
+      setCloudOfflineIndex(cloudList);
+      const cloudKeys = new Set(cloudList.map((e) => e.key));
+      const missingInCloud = offlineItems.filter((item) => !cloudKeys.has(item.key));
+      let pushed = 0;
+      for (const item of missingInCloud.slice(0, 120)) {
+        await upsertCloudOfflineEntry(authUser.uid, item.track, item.sizeBytes, item.isImported);
+        pushed++;
+      }
+      setSyncStatus('synced');
+      const pendingCatalog = cloudList.filter(
+        (entry) =>
+          (entry.track.source === 'audius' || entry.track.source === 'archive') &&
+          !offlineKeys.has(entry.key)
+      );
+      if (pendingCatalog.length > 0) {
+        for (const entry of pendingCatalog) {
+          offlineAttemptedKeysRef.current.delete(entry.key);
+        }
+        void runCloudOfflineAutoDownload(pendingCatalog, true);
+      } else if (pushed > 0) {
+        showToast(`${pushed} música(s) enviada(s) para sincronizar com seus outros aparelhos!`);
+      } else {
+        showToast('Nuvem verificada: tudo sincronizado com esta conta.');
+      }
+    } catch (err) {
+      const msg = getFriendlyCloudError(err);
+      setSyncError(msg);
+      setSyncStatus('error');
+      showToast(msg);
+    }
+  }, [authUser, offlineItems, offlineKeys, runCloudOfflineAutoDownload, showToast]);
 
   // Derived sets for fast lookup
   const favoriteKeys = useMemo(() => new Set(favorites.map(trackKey)), [favorites]);
@@ -1617,11 +1717,21 @@ export default function App() {
       const exists = favorites.some((f) => trackKey(f) === key);
       if (exists) {
         setFavorites((prev) => prev.filter((f) => trackKey(f) !== key));
-        if (authUser) removeCloudFavorite(authUser.uid, track).catch(() => {});
+        if (authUser) {
+          removeCloudFavorite(authUser.uid, track).catch((err) => {
+            setSyncError(getFriendlyCloudError(err));
+            setSyncStatus('error');
+          });
+        }
         showToast(`"${track.title}" removida dos favoritos.`);
       } else {
         setFavorites((prev) => [track, ...prev]);
-        if (authUser) addCloudFavorite(authUser.uid, track).catch(() => {});
+        if (authUser) {
+          addCloudFavorite(authUser.uid, track).catch((err) => {
+            setSyncError(getFriendlyCloudError(err));
+            setSyncStatus('error');
+          });
+        }
         showToast(`"${track.title}" adicionada aos favoritos.`);
       }
     },
@@ -1854,7 +1964,10 @@ export default function App() {
       try {
         const record = await cacheCatalogTrackOffline(track, triggerSingleDownloadUrl(track));
         if (authUser) {
-          upsertCloudOfflineEntry(authUser.uid, record.track, record.sizeBytes, false).catch(() => {});
+          upsertCloudOfflineEntry(authUser.uid, record.track, record.sizeBytes, false).catch((err) => {
+            setSyncError(getFriendlyCloudError(err));
+            setSyncStatus('error');
+          });
         }
         await refreshOfflineList();
         const { playlistName } = appendTracksToOfflineTarget([track]);
@@ -2055,6 +2168,66 @@ export default function App() {
       }
     },
     [showToast]
+  );
+
+  const handleExportAllOfflineBackupZip = useCallback(async () => {
+    if (offlineItems.length === 0) {
+      showToast('Nenhuma música offline para exportar.');
+      return;
+    }
+    try {
+      const keys = offlineItems.map((i) => i.key);
+      const count = await exportOfflineTracksAsZip(keys, 'Acervo_Backup_Offline');
+      if (count > 0) {
+        showToast(`Backup ZIP pronto com ${count} música(s) e capas! Envie para outro aparelho e use "Restaurar ZIP".`);
+      } else {
+        showToast('Nenhum arquivo de áudio encontrado para exportar.');
+      }
+    } catch {
+      showToast('Não foi possível gerar o backup ZIP.');
+    }
+  }, [offlineItems, showToast]);
+
+  const handleImportOfflineBackupZip = useCallback(
+    async (file: File) => {
+      setImportingLocal(true);
+      setImportProgress({ current: 0, total: 1, currentName: file.name });
+      try {
+        const { records, failed } = await importOfflineBackupFromZip(
+          file,
+          (current, total, name) => {
+            setImportProgress({ current, total, currentName: name });
+          }
+        );
+        if (authUser && records.length > 0) {
+          for (const rec of records) {
+            upsertCloudOfflineEntry(authUser.uid, rec.track, rec.sizeBytes, rec.isImported).catch(
+              (err) => {
+                setSyncError(getFriendlyCloudError(err));
+                setSyncStatus('error');
+              }
+            );
+          }
+        }
+        await refreshOfflineList(false);
+        if (records.length > 0) {
+          const { playlistName } = appendTracksToOfflineTarget(records.map((r) => r.track));
+          showToast(
+            failed > 0
+              ? `${records.length} música(s) restaurada(s) em "${playlistName}" (${failed} falhou).`
+              : `${records.length} música(s) restaurada(s) do backup com capas e pastas!`
+          );
+        } else {
+          showToast('Nenhum arquivo de áudio válido encontrado neste ZIP.');
+        }
+      } catch {
+        showToast('Não foi possível ler o arquivo ZIP selecionado.');
+      } finally {
+        setImportingLocal(false);
+        setImportProgress(null);
+      }
+    },
+    [authUser, refreshOfflineList, appendTracksToOfflineTarget, showToast]
   );
 
   const handleBatchDeleteOffline = useCallback(
@@ -2264,7 +2437,10 @@ export default function App() {
           const record = await importLocalAudioFile(file);
           importedTracks.push(record.track);
           if (authUser) {
-            upsertCloudOfflineEntry(authUser.uid, record.track, record.sizeBytes, true).catch(() => {});
+            upsertCloudOfflineEntry(authUser.uid, record.track, record.sizeBytes, true).catch((err) => {
+              setSyncError(getFriendlyCloudError(err));
+              setSyncStatus('error');
+            });
           }
         } catch {
           failed += 1;
@@ -2312,7 +2488,10 @@ export default function App() {
           });
           importedTracks.push(record.track);
           if (authUser) {
-            upsertCloudOfflineEntry(authUser.uid, record.track, record.sizeBytes, true).catch(() => {});
+            upsertCloudOfflineEntry(authUser.uid, record.track, record.sizeBytes, true).catch((err) => {
+              setSyncError(getFriendlyCloudError(err));
+              setSyncStatus('error');
+            });
           }
           const list = byFolder.get(item.folderName) || [];
           list.push(record.track);
@@ -2740,6 +2919,7 @@ export default function App() {
         recentCount={recentPlays.length}
         historyCount={downloadHistory.length}
         offlineCount={offlineItems.length}
+        offlineCloudExtraCount={pendingCloudCatalogItems.length + remoteOnlyLocalItems.length}
         accentTheme={accentTheme}
         onChangeAccentTheme={(id) => {
           setAccentTheme(id);
@@ -2920,7 +3100,9 @@ export default function App() {
                       ? 'bg-emerald-400'
                       : syncStatus === 'syncing'
                         ? 'animate-pulse bg-[#60A5FA]'
-                        : 'bg-amber-400'
+                        : syncStatus === 'error'
+                          ? 'bg-red-400'
+                          : 'bg-amber-400'
                   }`}
                 />
               </button>
@@ -3410,10 +3592,14 @@ export default function App() {
                 onSearchQueryChange={setOfflineQuery}
                 isSignedIn={Boolean(authUser)}
                 userEmail={authUser?.email ?? null}
+                syncError={syncError}
                 onSignInGoogle={handleSignInGoogle}
                 offlineSyncState={offlineSyncState}
                 pendingCloudCount={pendingCloudCatalogItems.length}
                 onDownloadPendingCloud={handleDownloadPendingCloud}
+                onRefreshCloudSync={handleRefreshCloudOffline}
+                onExportAllBackupZip={handleExportAllOfflineBackupZip}
+                onImportBackupZip={handleImportOfflineBackupZip}
                 remoteOnlyLocalItems={remoteOnlyLocalItems}
               />
             )}

@@ -28,6 +28,11 @@ import {
 } from '../utils/equalizer.ts';
 import type { RecentPlayEntry } from '../utils/recentPlays.ts';
 import { OperationType, db, handleFirestoreError } from './config.ts';
+import {
+  isKnownStaticHost,
+  resolveDirectTrackArtworkUrl,
+  resolveDirectTrackStreamUrl,
+} from '../utils/clientCatalog.ts';
 
 export interface CloudSyncMeta {
   fromCache: boolean;
@@ -132,11 +137,65 @@ function toCompactTrack(track: MusicTrack): Record<string, string | number> {
   return out;
 }
 
+function buildOfflineDocId(
+  source: string,
+  trackId: string,
+  archiveFile?: string
+): string {
+  if (!archiveFile) return toSafeDocId(`${source}_${trackId}`);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < archiveFile.length; i++) {
+    h ^= archiveFile.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  const suffix = (h >>> 0).toString(36).slice(0, 7);
+  const head = `${source}_${trackId}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 110);
+  return `${head}_${suffix}`;
+}
+
+export function getFriendlyCloudError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  let inner = raw;
+  try {
+    const parsed = JSON.parse(raw) as { error?: string };
+    if (typeof parsed?.error === 'string') inner = parsed.error;
+  } catch {
+    // not JSON-wrapped
+  }
+  const low = inner.toLowerCase();
+  if (low.includes('quota exceeded') || low.includes('resource-exhausted')) {
+    return 'Limite diário gratuito da nuvem atingido. Os dados continuam salvos neste aparelho e serão retomados após a renovação diária.';
+  }
+  if (low.includes('permission-denied') || low.includes('insufficient permissions')) {
+    return 'Permissão negada na nuvem. Confirme que sua conta Google está com e-mail verificado e tente entrar novamente.';
+  }
+  if (low.includes('unavailable') || low.includes('offline') || low.includes('network')) {
+    return 'Sem conexão com a nuvem no momento. Seus dados continuam salvos localmente.';
+  }
+  return 'Falha ao sincronizar com a nuvem. Toque em sincronizar para tentar novamente.';
+}
+
+function hydrateTrackUrls(base: MusicTrack): MusicTrack {
+  if (base.source === 'youtube' || base.source === 'local') return base;
+  if (!isKnownStaticHost()) return base;
+  const directStream = resolveDirectTrackStreamUrl({
+    ...base,
+    streamUrl: base.streamUrl || `/api/stream/${base.source}/${encodeURIComponent(base.id)}`,
+  });
+  const directArt = resolveDirectTrackArtworkUrl(base);
+  return {
+    ...base,
+    artworkUrl: directArt,
+    streamUrl: directStream,
+    downloadUrl: directStream,
+  };
+}
+
 function fromCompactTrack(raw: Record<string, unknown>): MusicTrack {
   const source = normalizeSource(raw.source);
   const id = String(raw.id || '');
   const isYt = source === 'youtube';
-  return {
+  const track: MusicTrack = {
     id,
     source,
     title: String(raw.title || 'Sem título'),
@@ -147,7 +206,7 @@ function fromCompactTrack(raw: Record<string, unknown>): MusicTrack {
     duration: Number(raw.duration || 0),
     bitrateLabel: String(raw.bitrateLabel || (isYt ? 'Streaming YouTube' : 'MP3 320 kbps')),
     artworkUrl:
-      typeof raw.artworkUrl === 'string'
+      typeof raw.artworkUrl === 'string' && raw.artworkUrl
         ? raw.artworkUrl
         : isYt
           ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg`
@@ -158,6 +217,7 @@ function fromCompactTrack(raw: Record<string, unknown>): MusicTrack {
     archiveFile: typeof raw.archiveFile === 'string' ? raw.archiveFile : undefined,
     isOriginal: true,
   };
+  return hydrateTrackUrls(track);
 }
 
 function extractMeta(snap: QuerySnapshot | DocumentSnapshot): CloudSyncMeta {
@@ -603,7 +663,7 @@ function mapOfflineIndexSnap(snap: QuerySnapshot): CloudOfflineIndexItem[] {
       const savedAt = data.savedAt?.toDate
         ? data.savedAt.toDate().toISOString()
         : new Date().toISOString();
-      const track: MusicTrack = {
+      const baseTrack: MusicTrack = {
         id,
         source,
         title: String(data.title || 'Sem título'),
@@ -624,6 +684,7 @@ function mapOfflineIndexSnap(snap: QuerySnapshot): CloudOfflineIndexItem[] {
         archiveFile: typeof data.archiveFile === 'string' ? data.archiveFile : undefined,
         isOriginal: true,
       };
+      const track = isLocal ? baseTrack : hydrateTrackUrls(baseTrack);
       return {
         docId: d.id,
         key: track.archiveFile ? `${source}:${id}:${track.archiveFile}` : `${source}:${id}`,
@@ -634,6 +695,17 @@ function mapOfflineIndexSnap(snap: QuerySnapshot): CloudOfflineIndexItem[] {
       };
     })
     .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+}
+
+export async function loadCloudOfflineIndex(uid: string): Promise<CloudOfflineIndexItem[]> {
+  const path = `users/${uid}/offlineIndex`;
+  try {
+    const q = query(collection(db, path), where('ownerId', '==', uid), limit(150));
+    const snap = await getDocs(q);
+    return mapOfflineIndexSnap(snap);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
 }
 
 export function subscribeCloudOfflineIndex(
@@ -663,12 +735,15 @@ export async function upsertCloudOfflineEntry(
   isImported: boolean
 ): Promise<void> {
   if (track.source !== 'audius' && track.source !== 'archive' && track.source !== 'local') return;
+  const cleanId = String(track.id || '').trim().slice(0, 120);
+  if (!cleanId) return;
   const source = normalizeOfflineSource(track.source);
-  const docId = toSafeDocId(`${source}_${track.id}`);
+  const archiveFile = track.archiveFile ? String(track.archiveFile).slice(0, 240) : undefined;
+  const docId = buildOfflineDocId(source, cleanId, archiveFile);
   const path = `users/${uid}/offlineIndex/${docId}`;
   const payload: Record<string, unknown> = {
     ownerId: uid,
-    trackId: String(track.id).slice(0, 120),
+    trackId: cleanId,
     source,
     title: String(track.title || 'Sem título').slice(0, 180),
     artist: String(track.artist || (source === 'local' ? 'Arquivo Local' : 'Artista Independente')).slice(0, 120),
@@ -690,7 +765,7 @@ export async function upsertCloudOfflineEntry(
   ) {
     payload.artworkUrl = String(track.artworkUrl).slice(0, 300);
   }
-  if (track.archiveFile) payload.archiveFile = String(track.archiveFile).slice(0, 240);
+  if (archiveFile) payload.archiveFile = archiveFile;
 
   try {
     await setDoc(doc(db, `users/${uid}/offlineIndex`, docId), payload);
@@ -706,15 +781,19 @@ function offlineKeyToDocId(key: string): string | null {
   const rest = key.slice(firstColon + 1);
   const secondColon = rest.indexOf(':');
   const trackId = secondColon === -1 ? rest : rest.slice(0, secondColon);
+  const archiveFile = secondColon === -1 ? undefined : rest.slice(secondColon + 1) || undefined;
   if (!trackId) return null;
-  return toSafeDocId(`${src}_${trackId}`);
+  return buildOfflineDocId(src, trackId, archiveFile);
 }
 
-export async function deleteCloudOfflineEntry(uid: string, keyOrTrack: string | Pick<MusicTrack, 'source' | 'id'>): Promise<void> {
+export async function deleteCloudOfflineEntry(
+  uid: string,
+  keyOrTrack: string | Pick<MusicTrack, 'source' | 'id' | 'archiveFile'>
+): Promise<void> {
   const docId =
     typeof keyOrTrack === 'string'
       ? offlineKeyToDocId(keyOrTrack)
-      : toSafeDocId(`${keyOrTrack.source}_${keyOrTrack.id}`);
+      : buildOfflineDocId(keyOrTrack.source, keyOrTrack.id, keyOrTrack.archiveFile);
   if (!docId) return;
   const path = `users/${uid}/offlineIndex/${docId}`;
   try {

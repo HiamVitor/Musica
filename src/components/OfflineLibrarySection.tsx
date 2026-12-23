@@ -107,10 +107,14 @@ interface OfflineLibrarySectionProps {
   onSearchQueryChange?: (q: string) => void;
   isSignedIn?: boolean;
   userEmail?: string | null;
+  syncError?: string | null;
   onSignInGoogle?: () => void;
   offlineSyncState?: OfflineCloudSyncState | null;
   pendingCloudCount?: number;
   onDownloadPendingCloud?: () => void;
+  onRefreshCloudSync?: () => void;
+  onExportAllBackupZip?: () => Promise<void> | void;
+  onImportBackupZip?: (file: File) => Promise<void> | void;
   remoteOnlyLocalItems?: RemoteOnlyLocalItem[];
 }
 
@@ -148,10 +152,14 @@ export function OfflineLibrarySection({
   onSearchQueryChange,
   isSignedIn = false,
   userEmail = null,
+  syncError = null,
   onSignInGoogle,
   offlineSyncState = null,
   pendingCloudCount = 0,
   onDownloadPendingCloud,
+  onRefreshCloudSync,
+  onExportAllBackupZip,
+  onImportBackupZip,
   remoteOnlyLocalItems = [],
 }: OfflineLibrarySectionProps) {
   const [tab, setTab] = useState<OfflineTab>('all');
@@ -184,6 +192,7 @@ export function OfflineLibrarySection({
 
   const fileRef = useRef<HTMLInputElement | null>(null);
   const folderRef = useRef<HTMLInputElement | null>(null);
+  const backupZipRef = useRef<HTMLInputElement | null>(null);
 
   const totalBytes = items.reduce((acc, i) => acc + i.sizeBytes, 0);
   const cachedCount = items.filter((i) => !i.isImported).length;
@@ -508,6 +517,30 @@ export function OfflineLibrarySection({
             </button>
           )}
         </div>
+      ) : isSignedIn && syncError ? (
+        <div className="flex flex-col gap-3 rounded-2xl border border-red-500/35 bg-red-500/10 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3 min-w-0">
+            <Cloud className="mt-0.5 h-5 w-5 shrink-0 text-red-400" />
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-red-200">
+                Sincronização interrompida{userEmail ? ` · ${userEmail}` : ''}
+              </p>
+              <p className="mt-0.5 text-xs leading-relaxed text-red-200/85">
+                {syncError}
+              </p>
+            </div>
+          </div>
+          {onRefreshCloudSync && (
+            <button
+              type="button"
+              onClick={onRefreshCloudSync}
+              className="flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-red-400/40 bg-red-500/20 px-3.5 py-2 text-xs font-semibold text-red-100 hover:bg-red-500/30 whitespace-nowrap"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Tentar novamente
+            </button>
+          )}
+        </div>
       ) : isSignedIn ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#0B0D12] px-4 py-2.5 text-xs text-[#9CA3AF]">
           <span className="flex items-center gap-2 min-w-0">
@@ -516,10 +549,10 @@ export function OfflineLibrarySection({
               Sincronização offline ativa{userEmail ? ` · ${userEmail}` : ''}
             </span>
           </span>
-          {onDownloadPendingCloud && (
+          {(onRefreshCloudSync || onDownloadPendingCloud) && (
             <button
               type="button"
-              onClick={onDownloadPendingCloud}
+              onClick={onRefreshCloudSync || onDownloadPendingCloud}
               className="inline-flex items-center gap-1.5 font-medium text-[#60A5FA] hover:underline shrink-0"
             >
               <RefreshCw className="h-3.5 w-3.5" />
@@ -648,6 +681,23 @@ export function OfflineLibrarySection({
                 }
               }}
             />
+            {/* Hidden backup ZIP input */}
+            {onImportBackupZip && (
+              <input
+                ref={backupZipRef}
+                type="file"
+                accept=".zip,application/zip"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    onImportBackupZip(file);
+                    e.target.value = '';
+                  }
+                }}
+              />
+            )}
+
             <button
               type="button"
               disabled={importing || scanning}
@@ -659,6 +709,38 @@ export function OfflineLibrarySection({
             </button>
           </div>
         </div>
+
+        {(onExportAllBackupZip || onImportBackupZip) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3 text-xs">
+            <span className="text-[#9CA3AF]">
+              Transferir MP3s locais entre celular e notebook:
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {onExportAllBackupZip && items.length > 0 && (
+                <button
+                  type="button"
+                  disabled={importing || scanning}
+                  onClick={onExportAllBackupZip}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#050505] px-3 py-1.5 text-[11px] font-medium text-[#D1D5DB] transition-colors hover:border-[#3B82F6]/60 hover:text-white disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5 text-[#60A5FA]" />
+                  Exportar backup (ZIP)
+                </button>
+              )}
+              {onImportBackupZip && (
+                <button
+                  type="button"
+                  disabled={importing || scanning}
+                  onClick={() => backupZipRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-[#050505] px-3 py-1.5 text-[11px] font-medium text-[#D1D5DB] transition-colors hover:border-[#3B82F6]/60 hover:text-white disabled:opacity-50 whitespace-nowrap"
+                >
+                  <FolderUp className="h-3.5 w-3.5 text-[#60A5FA]" />
+                  Restaurar ZIP
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Drag cue when dragging a folder over */}
         {isDragging && (
@@ -1220,18 +1302,58 @@ export function OfflineLibrarySection({
       )}
 
       {filtered.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-white/[0.12] px-6 py-16 text-center space-y-3">
-          <FolderUp className="mx-auto h-9 w-9 text-[#6B7280]" strokeWidth={1.5} />
-          <h2 className="font-display text-lg font-semibold text-[#FFFFFF]">
-            {tab === 'imported'
-              ? 'Nenhum MP3 importado ainda'
-              : tab === 'cached'
-                ? 'Nenhuma música do catálogo salva offline'
-                : 'Sua biblioteca offline está vazia'}
-          </h2>
-          <p className="mx-auto max-w-md text-xs leading-relaxed text-[#9CA3AF]">
-            Clique em &ldquo;Importar pasta&rdquo; ou arraste e solte pastas inteiras aqui. O app detecta automaticamente todas as músicas dentro das subpastas, ignora arquivos extras e organiza tudo nas playlists offline.
-          </p>
+        <div className="rounded-xl border border-dashed border-white/[0.12] px-6 py-14 text-center space-y-3">
+          {pendingCloudCount > 0 || remoteOnlyLocalItems.length > 0 ? (
+            <>
+              <Cloud className="mx-auto h-9 w-9 text-[#60A5FA]" strokeWidth={1.5} />
+              <h2 className="font-display text-lg font-semibold text-[#FFFFFF]">
+                Suas músicas estão na sua conta
+              </h2>
+              <p className="mx-auto max-w-md text-xs leading-relaxed text-[#9CA3AF]">
+                {pendingCloudCount > 0
+                  ? `Encontramos ${pendingCloudCount} música(s) do catálogo prontas para baixar automaticamente neste aparelho.`
+                  : `Encontramos ${remoteOnlyLocalItems.length} MP3(s) local(is) salvo(s) em outro aparelho. Exporte o backup ZIP no outro dispositivo e clique em "Restaurar ZIP" aqui para trazer os áudios com todas as capas e pastas.`}
+              </p>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                {pendingCloudCount > 0 && onDownloadPendingCloud && (
+                  <button
+                    type="button"
+                    onClick={onDownloadPendingCloud}
+                    className="inline-flex items-center gap-2 rounded-lg bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Baixar da nuvem ({pendingCloudCount})
+                  </button>
+                )}
+                {remoteOnlyLocalItems.length > 0 && onImportBackupZip && (
+                  <button
+                    type="button"
+                    onClick={() => backupZipRef.current?.click()}
+                    className="inline-flex items-center gap-2 rounded-lg border border-[#3B82F6]/45 bg-[#2563EB]/12 px-4 py-2 text-xs font-semibold text-[#60A5FA] hover:bg-[#2563EB]/20"
+                  >
+                    <FolderUp className="h-3.5 w-3.5" />
+                    Restaurar backup ZIP
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <FolderUp className="mx-auto h-9 w-9 text-[#6B7280]" strokeWidth={1.5} />
+              <h2 className="font-display text-lg font-semibold text-[#FFFFFF]">
+                {tab === 'imported'
+                  ? 'Nenhum MP3 importado ainda'
+                  : tab === 'cached'
+                    ? 'Nenhuma música do catálogo salva offline'
+                    : 'Sua biblioteca offline está vazia'}
+              </h2>
+              <p className="mx-auto max-w-md text-xs leading-relaxed text-[#9CA3AF]">
+                {isSignedIn
+                  ? `Conectado como ${userEmail || 'sua conta'}. Use a mesma conta Google nos outros aparelhos para sincronizar Favoritos, Playlists e músicas offline do catálogo.`
+                  : 'Entre com sua conta Google para sincronizar músicas offline do catálogo entre aparelhos, ou clique em "Importar pasta" / "Importar MP3" para adicionar arquivos deste dispositivo.'}
+              </p>
+            </>
+          )}
         </div>
       ) : (
         <div className="rounded-xl border border-white/[0.08] bg-[#11141C] divide-y divide-white/[0.05]">
@@ -1389,16 +1511,28 @@ export function OfflineLibrarySection({
 
       {isSignedIn && remoteOnlyLocalItems.length > 0 && (
         <div className="rounded-2xl border border-white/[0.08] bg-[#0B0D12] p-4 sm:p-5 space-y-3">
-          <div className="flex items-start gap-2.5">
-            <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-[#9CA3AF]" />
-            <div>
-              <h2 className="text-sm font-semibold text-[#FFFFFF]">
-                Arquivos locais em outro aparelho ({remoteOnlyLocalItems.length})
-              </h2>
-              <p className="mt-0.5 text-xs leading-relaxed text-[#9CA3AF]">
-                Estes MP3s foram enviados manualmente do outro dispositivo. A lista sincroniza na sua conta, mas o arquivo de áudio bruto precisa ser importado em cada aparelho.
-              </p>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex items-start gap-2.5">
+              <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-[#60A5FA]" />
+              <div>
+                <h2 className="text-sm font-semibold text-[#FFFFFF]">
+                  Arquivos locais em outro aparelho ({remoteOnlyLocalItems.length})
+                </h2>
+                <p className="mt-0.5 text-xs leading-relaxed text-[#9CA3AF]">
+                  Estes MP3s foram enviados manualmente do outro dispositivo. Use &ldquo;Exportar backup (ZIP)&rdquo; lá e &ldquo;Restaurar ZIP&rdquo; aqui para trazer todos os áudios com capas e pastas.
+                </p>
+              </div>
             </div>
+            {onImportBackupZip && (
+              <button
+                type="button"
+                onClick={() => backupZipRef.current?.click()}
+                className="flex min-h-[38px] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[#3B82F6]/45 bg-[#2563EB]/12 px-3.5 py-2 text-xs font-semibold text-[#60A5FA] hover:bg-[#2563EB]/20 whitespace-nowrap"
+              >
+                <FolderUp className="h-3.5 w-3.5" />
+                Restaurar ZIP
+              </button>
+            )}
           </div>
           <div className="divide-y divide-white/[0.06]">
             {remoteOnlyLocalItems.map((rem) => (

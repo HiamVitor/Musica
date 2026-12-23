@@ -1,5 +1,11 @@
 import type { MusicTrack } from '../types.ts';
 import { trackKey } from './format.ts';
+import {
+  isKnownStaticHost,
+  resolveArchiveDirectStreamUrl,
+  resolveDirectTrackArtworkUrl,
+  resolveDirectTrackStreamUrl,
+} from './clientCatalog.ts';
 
 const DB_NAME = 'acervo_sonoro_offline_v1';
 const DB_VERSION = 1;
@@ -258,6 +264,21 @@ function sanitizeZipSegment(raw: string): string {
     .slice(0, 90) || 'audio';
 }
 
+const BACKUP_MANIFEST_FILE = 'acervo_manifest.json';
+
+interface BackupManifestEntry {
+  fileName: string;
+  artworkFile?: string | null;
+  isImported: boolean;
+  track: MusicTrack;
+}
+
+interface BackupManifest {
+  version: 1;
+  exportedAt: string;
+  entries: BackupManifestEntry[];
+}
+
 export async function exportOfflineTracksAsZip(
   keys: string[],
   zipBaseName = 'Acervo_Offline'
@@ -268,6 +289,7 @@ export async function exportOfflineTracksAsZip(
   const zip = new JSZip();
   let added = 0;
   const usedNames = new Set<string>();
+  const manifestEntries: BackupManifestEntry[] = [];
 
   for (const key of keys) {
     const rec = await getOfflineTrackRecord(key);
@@ -292,10 +314,38 @@ export async function exportOfflineTracksAsZip(
     }
     usedNames.add(fileName.toLowerCase());
     zip.file(fileName, rec.audioBlob);
+
+    let artworkFile: string | null = null;
+    if (rec.artworkBlob && rec.artworkBlob.size > 0 && rec.artworkBlob.size <= MAX_COVER_FILE_BYTES) {
+      const artMime = (rec.artworkBlob.type || '').toLowerCase();
+      const artExt = artMime.includes('png') ? 'png' : artMime.includes('webp') ? 'webp' : 'jpg';
+      artworkFile = `.capas/cover_${added + 1}.${artExt}`;
+      zip.file(artworkFile, rec.artworkBlob);
+    }
+
+    manifestEntries.push({
+      fileName,
+      artworkFile,
+      isImported: rec.isImported,
+      track: {
+        ...rec.track,
+        artworkUrl:
+          rec.track.artworkUrl && !rec.track.artworkUrl.startsWith('blob:')
+            ? rec.track.artworkUrl
+            : null,
+      },
+    });
     added++;
   }
 
   if (added === 0) return 0;
+
+  const manifest: BackupManifest = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    entries: manifestEntries,
+  };
+  zip.file(BACKUP_MANIFEST_FILE, JSON.stringify(manifest));
 
   const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
   const url = URL.createObjectURL(blob);
@@ -309,26 +359,211 @@ export async function exportOfflineTracksAsZip(
   return added;
 }
 
+export async function importOfflineBackupFromZip(
+  zipFile: File,
+  onProgress?: (current: number, total: number, name: string) => void
+): Promise<{ records: StoredOfflineRecord[]; failed: number }> {
+  const JSZipModule = await import('jszip');
+  const JSZip = JSZipModule.default;
+  const zip = await JSZip.loadAsync(zipFile);
+
+  const records: StoredOfflineRecord[] = [];
+  let failed = 0;
+
+  const manifestObj = zip.file(BACKUP_MANIFEST_FILE);
+  if (manifestObj) {
+    try {
+      const raw = await manifestObj.async('string');
+      const manifest = JSON.parse(raw) as BackupManifest;
+      const entries = Array.isArray(manifest?.entries) ? manifest.entries : [];
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        onProgress?.(i + 1, entries.length, entry.track?.title || entry.fileName);
+        try {
+          const audioEntry = zip.file(entry.fileName);
+          if (!audioEntry) {
+            failed++;
+            continue;
+          }
+          const audioBytes = await audioEntry.async('arraybuffer');
+          if (!audioBytes || audioBytes.byteLength === 0 || audioBytes.byteLength > MAX_LOCAL_FILE_BYTES) {
+            failed++;
+            continue;
+          }
+          const lowerName = entry.fileName.toLowerCase();
+          const mime = lowerName.endsWith('.m4a')
+            ? 'audio/mp4'
+            : lowerName.endsWith('.ogg')
+              ? 'audio/ogg'
+              : lowerName.endsWith('.wav')
+                ? 'audio/wav'
+                : lowerName.endsWith('.flac')
+                  ? 'audio/flac'
+                  : 'audio/mpeg';
+          const audioBlob = new Blob([audioBytes], { type: mime });
+          let artworkBlob: Blob | null = null;
+          if (entry.artworkFile) {
+            const artEntry = zip.file(entry.artworkFile);
+            if (artEntry) {
+              const artBytes = await artEntry.async('arraybuffer');
+              const artLower = entry.artworkFile.toLowerCase();
+              const artMime = artLower.endsWith('.png')
+                ? 'image/png'
+                : artLower.endsWith('.webp')
+                  ? 'image/webp'
+                  : 'image/jpeg';
+              artworkBlob = new Blob([artBytes], { type: artMime });
+            }
+          }
+          const safeTrack: MusicTrack = {
+            ...entry.track,
+            id: String(entry.track.id || '').slice(0, 120),
+            artworkUrl:
+              entry.track.artworkUrl && !entry.track.artworkUrl.startsWith('blob:')
+                ? entry.track.artworkUrl
+                : null,
+          };
+          if (!safeTrack.id) {
+            failed++;
+            continue;
+          }
+          const record: StoredOfflineRecord = {
+            key: trackKey(safeTrack),
+            track: safeTrack,
+            audioBlob,
+            artworkBlob,
+            sizeBytes: audioBlob.size + (artworkBlob ? artworkBlob.size : 0),
+            savedAt: new Date().toISOString(),
+            isImported: Boolean(entry.isImported || safeTrack.source === 'local'),
+          };
+          await saveOfflineTrack(record);
+          records.push(record);
+        } catch {
+          failed++;
+        }
+      }
+      return { records, failed };
+    } catch {
+      // fall through to generic audio extraction inside zip
+    }
+  }
+
+  const audioFiles = Object.values(zip.files).filter(
+    (f) => !f.dir && !f.name.startsWith('__MACOSX/') && AUDIO_EXT_RE.test(f.name)
+  );
+  for (let i = 0; i < audioFiles.length; i++) {
+    const zf = audioFiles[i];
+    const baseName = zf.name.split('/').pop() || zf.name;
+    onProgress?.(i + 1, audioFiles.length, baseName);
+    try {
+      const bytes = await zf.async('arraybuffer');
+      if (!bytes || bytes.byteLength === 0 || bytes.byteLength > MAX_LOCAL_FILE_BYTES) {
+        failed++;
+        continue;
+      }
+      const file = new File([bytes], baseName, { type: 'audio/mpeg' });
+      const parts = zf.name.replace(/\\/g, '/').split('/').filter(Boolean);
+      const folderName = parts.length >= 2 ? parts[parts.length - 2] : undefined;
+      const parsed = parseFilenameToMeta(baseName, folderName);
+      const record = await importLocalAudioFile(file, {
+        title: parsed.title,
+        artist: parsed.artist,
+        album: folderName && !GENERIC_FOLDER_RE.test(folderName) ? folderName : 'Biblioteca Local',
+        genre: folderName ? inferGenreFromFolderName(folderName) : 'Importada',
+      });
+      records.push(record);
+    } catch {
+      failed++;
+    }
+  }
+  return { records, failed };
+}
+
+function isAudioLikeResponse(res: Response): boolean {
+  const ctype = (res.headers.get('content-type') || '').toLowerCase();
+  if (!ctype) return true;
+  if (
+    ctype.includes('text/html') ||
+    ctype.includes('application/json') ||
+    ctype.includes('text/plain') ||
+    ctype.includes('application/xml')
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export async function cacheCatalogTrackOffline(
   track: MusicTrack,
   downloadUrl: string
 ): Promise<StoredOfflineRecord> {
-  const [audioRes, artRes] = await Promise.all([
-    fetch(downloadUrl),
-    track.artworkUrl ? fetch(track.artworkUrl).catch(() => null) : Promise.resolve(null),
-  ]);
-  if (!audioRes.ok) {
+  const candidateUrls: string[] = [];
+  const pushUnique = (u?: string | null) => {
+    if (!u) return;
+    if (!candidateUrls.includes(u)) candidateUrls.push(u);
+  };
+
+  if (isKnownStaticHost()) {
+    pushUnique(resolveDirectTrackStreamUrl(track));
+    if (downloadUrl && /^https?:\/\//i.test(downloadUrl)) pushUnique(downloadUrl);
+  } else {
+    pushUnique(downloadUrl);
+    pushUnique(resolveDirectTrackStreamUrl(track));
+  }
+
+  let resolvedArchiveFile = track.archiveFile;
+  if (track.source === 'archive' && !resolvedArchiveFile && track.id) {
+    const resolved = await resolveArchiveDirectStreamUrl(track.id);
+    if (resolved) {
+      resolvedArchiveFile = resolved.archiveFile;
+      pushUnique(resolved.url);
+    }
+  }
+
+  let audioBlob: Blob | null = null;
+  for (const url of candidateUrls) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok || !isAudioLikeResponse(res)) continue;
+      const blob = await res.blob();
+      if (blob.size >= 4096) {
+        audioBlob = blob;
+        break;
+      }
+    } catch {
+      // try next candidate URL
+    }
+  }
+
+  if (!audioBlob) {
     throw new Error('Não foi possível baixar o áudio para o armazenamento offline.');
   }
-  const audioBlob = await audioRes.blob();
-  if (audioBlob.size < 4096) {
-    throw new Error('Arquivo de áudio inválido.');
+
+  const artUrl = resolveDirectTrackArtworkUrl(track);
+  let artworkBlob: Blob | null = null;
+  if (artUrl && (!isKnownStaticHost() || /^https?:\/\//i.test(artUrl))) {
+    try {
+      const artRes = await fetch(artUrl);
+      if (artRes.ok && isAudioLikeResponse(artRes)) {
+        const ab = await artRes.blob();
+        if (ab.size > 0 && ab.size <= MAX_COVER_FILE_BYTES) {
+          artworkBlob = ab;
+        }
+      }
+    } catch {
+      artworkBlob = null;
+    }
   }
-  const artworkBlob = artRes && artRes.ok ? await artRes.blob() : null;
+
+  const normalizedTrack: MusicTrack = {
+    ...track,
+    archiveFile: resolvedArchiveFile,
+    artworkUrl: artUrl || track.artworkUrl,
+  };
   const key = trackKey(track);
   const record: StoredOfflineRecord = {
     key,
-    track,
+    track: normalizedTrack,
     audioBlob,
     artworkBlob,
     sizeBytes: audioBlob.size + (artworkBlob ? artworkBlob.size : 0),

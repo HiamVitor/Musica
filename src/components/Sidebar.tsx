@@ -32,7 +32,7 @@ import {
 } from '../utils/accentTheme.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 
-export type CloudSyncStatus = 'idle' | 'syncing' | 'synced' | 'pending' | 'offline';
+export type CloudSyncStatus = 'idle' | 'syncing' | 'synced' | 'pending' | 'offline' | 'error';
 
 interface SidebarProps {
   activeSection: ActiveSection;
@@ -44,6 +44,7 @@ interface SidebarProps {
   recentCount: number;
   historyCount: number;
   offlineCount: number;
+  offlineCloudExtraCount?: number;
   accentTheme: AccentThemeId;
   onChangeAccentTheme: (id: AccentThemeId) => void;
   isOpenMobile: boolean;
@@ -79,6 +80,7 @@ export function Sidebar({
   recentCount,
   historyCount,
   offlineCount,
+  offlineCloudExtraCount = 0,
   accentTheme,
   onChangeAccentTheme,
   isOpenMobile,
@@ -184,7 +186,17 @@ export function Sidebar({
               <HardDrive className="h-4 w-4 shrink-0" strokeWidth={activeSection === 'offline' ? 2.2 : 1.8} />
               Offline &amp; MP3s
             </span>
-            <span className="font-mono text-[11px] text-[#9CA3AF] tabular-nums">{offlineCount}</span>
+            <span className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
+              {offlineCloudExtraCount > 0 && (
+                <span
+                  className="text-[#60A5FA]"
+                  title={`${offlineCloudExtraCount} música(s) na nuvem de outro aparelho`}
+                >
+                  +{offlineCloudExtraCount}
+                </span>
+              )}
+              <span className="text-[#9CA3AF]">{offlineCount}</span>
+            </span>
           </button>
 
           <button
@@ -443,6 +455,12 @@ export function Sidebar({
                   <span className="truncate">Offline · usando cache local</span>
                 </>
               )}
+              {syncStatus === 'error' && (
+                <>
+                  <CloudOff className="h-3 w-3 text-red-400 shrink-0" />
+                  <span className="truncate text-red-300">Erro na sincronização</span>
+                </>
+              )}
               {syncStatus === 'idle' && (
                 <>
                   <Cloud className="h-3 w-3 text-[#60A5FA] shrink-0" />
@@ -616,9 +634,11 @@ export function Sidebar({
               className={`absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full ring-2 ring-[#0B0D12] ${
                 syncStatus === 'syncing'
                   ? 'animate-pulse bg-[#60A5FA]'
-                  : syncStatus === 'pending' || syncStatus === 'offline'
-                    ? 'bg-amber-400'
-                    : 'bg-emerald-400'
+                  : syncStatus === 'error'
+                    ? 'bg-red-400'
+                    : syncStatus === 'pending' || syncStatus === 'offline'
+                      ? 'bg-amber-400'
+                      : 'bg-emerald-400'
               }`}
             />
           </button>

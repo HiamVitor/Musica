@@ -170,11 +170,11 @@ function sanitizeSegment(input: string, fallback = 'Geral'): string {
 
 export function resolveDirectTrackStreamUrl(track: MusicTrack): string {
   const url = track.streamUrl || '';
-  if (!url.startsWith('/api/stream/')) return url;
-  if (track.source === 'audius') {
+  if (url && /^https?:\/\//i.test(url)) return url;
+  if (track.source === 'audius' && track.id) {
     return `${AUDIUS_API_BASE}/v1/tracks/${encodeURIComponent(track.id)}/stream?app_name=${AUDIUS_APP_NAME}`;
   }
-  if (track.source === 'archive' && track.archiveFile) {
+  if (track.source === 'archive' && track.id && track.archiveFile) {
     return `${ARCHIVE_BASE}/download/${encodeURIComponent(track.id)}/${track.archiveFile
       .split('/')
       .map(encodeURIComponent)
@@ -183,13 +183,39 @@ export function resolveDirectTrackStreamUrl(track: MusicTrack): string {
   return url;
 }
 
+export async function resolveArchiveDirectStreamUrl(
+  trackId: string
+): Promise<{ url: string; archiveFile: string } | null> {
+  if (!trackId) return null;
+  const meta = await fetchJson<{ files?: ArchiveFileMeta[] }>(
+    `${ARCHIVE_BASE}/metadata/${encodeURIComponent(trackId)}`,
+    9000
+  );
+  const files = meta?.files || [];
+  const mp3 = files.find(
+    (f) =>
+      f.name &&
+      f.name.toLowerCase().endsWith('.mp3') &&
+      parseArchiveLength(f.length) >= 30
+  ) || files.find((f) => f.name && f.name.toLowerCase().endsWith('.mp3'));
+  if (!mp3?.name) return null;
+  return {
+    archiveFile: mp3.name,
+    url: `${ARCHIVE_BASE}/download/${encodeURIComponent(trackId)}/${mp3.name
+      .split('/')
+      .map(encodeURIComponent)
+      .join('/')}`,
+  };
+}
+
 export function resolveDirectTrackArtworkUrl(track: MusicTrack): string | null {
   const art = track.artworkUrl || null;
-  if (!art || !art.startsWith('/api/artwork/')) return art;
-  if (track.source === 'archive') {
+  if (art && /^https?:\/\//i.test(art)) return art;
+  if (art && !art.startsWith('/api/artwork/')) return art;
+  if (track.source === 'archive' && track.id) {
     return `${ARCHIVE_BASE}/services/img/${encodeURIComponent(track.id)}`;
   }
-  if (track.source === 'youtube') {
+  if (track.source === 'youtube' && track.id) {
     return `https://i.ytimg.com/vi/${track.id}/hqdefault.jpg`;
   }
   return art;

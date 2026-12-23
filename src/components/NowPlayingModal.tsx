@@ -162,8 +162,14 @@ export function NowPlayingModal({
   visualizerStyle: controlledVisualizerStyle,
   onChangeVisualizerStyle,
 }: NowPlayingModalProps) {
-  const { isMobile, isTablet, orientation, isCompactHeight } = useDeviceLayout();
+  const { isMobile, isTablet, isMobileDesktopMode, orientation, isCompactHeight, width, height } =
+    useDeviceLayout();
   const useSideBySide = !isMobile && orientation === 'landscape';
+  // Scale inner sections to real phone proportions when Android/iOS Chrome renders in "Desktop site" mode (e.g. 980x2178)
+  const portraitScale = isMobileDesktopMode
+    ? Math.min(2.25, Math.max(1.25, Math.min(width / 430, height / 900)))
+    : 1;
+  const portraitZoomStyle = portraitScale > 1 ? { zoom: portraitScale } : undefined;
   const [showUpcoming, setShowUpcoming] = useState(false);
   const [showCustomEq, setShowCustomEq] = useState(eqPreset === 'custom');
   const [queueQuery, setQueueQuery] = useState('');
@@ -233,7 +239,7 @@ export function NowPlayingModal({
   };
   const handleHeaderTouchMove = (e: TouchEvent<HTMLDivElement>) => {
     if (headerTouchStartY.current === null) return;
-    const dy = (e.touches[0]?.clientY ?? 0) - headerTouchStartY.current;
+    const dy = ((e.touches[0]?.clientY ?? 0) - headerTouchStartY.current) / portraitScale;
     if (dy > 0) setDragY(Math.min(dy, 180));
   };
   const handleHeaderTouchEnd = () => {
@@ -253,8 +259,8 @@ export function NowPlayingModal({
   };
   const handleCoverTouchMove = (e: TouchEvent<HTMLDivElement>) => {
     if (coverTouchStartX.current === null || coverTouchStartY.current === null) return;
-    const dx = (e.touches[0]?.clientX ?? 0) - coverTouchStartX.current;
-    const dy = (e.touches[0]?.clientY ?? 0) - coverTouchStartY.current;
+    const dx = ((e.touches[0]?.clientX ?? 0) - coverTouchStartX.current) / portraitScale;
+    const dy = ((e.touches[0]?.clientY ?? 0) - coverTouchStartY.current) / portraitScale;
     if (Math.abs(dx) > Math.abs(dy) + 8) {
       setCoverDragX(Math.max(-110, Math.min(110, dx)));
     }
@@ -280,11 +286,14 @@ export function NowPlayingModal({
         onTouchStart={handleHeaderTouchStart}
         onTouchMove={handleHeaderTouchMove}
         onTouchEnd={handleHeaderTouchEnd}
-        className="relative flex shrink-0 touch-none items-center justify-between border-b border-white/[0.07] px-4 pt-[max(1.1rem,env(safe-area-inset-top))] pb-3 sm:px-6 sm:py-4"
+        style={portraitZoomStyle}
+        className="relative flex w-full shrink-0 touch-none items-center justify-between border-b border-white/[0.07] px-4 pt-[max(0.95rem,env(safe-area-inset-top))] pb-3 sm:px-6 sm:py-4"
       >
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute top-2 left-1/2 h-1 w-10 -translate-x-1/2 rounded-full bg-white/25 landscape:lg:hidden"
+          className={`pointer-events-none absolute top-2 left-1/2 h-1 w-10 -translate-x-1/2 rounded-full bg-white/25 ${
+            useSideBySide ? 'hidden' : ''
+          }`}
         />
         <div className="min-w-0">
           <p className="text-[11px] font-semibold uppercase tracking-wide text-[#60A5FA]">
@@ -300,37 +309,50 @@ export function NowPlayingModal({
           aria-label="Minimizar tela cheia"
           className="flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-[#E5E7EB] hover:bg-white/[0.1] hover:text-white transition-colors"
         >
-          <ChevronDown className="h-4 w-4 landscape:lg:hidden" />
-          <Minimize2 className="hidden h-4 w-4 landscape:lg:block" />
+          {useSideBySide ? (
+            <Minimize2 className="h-4 w-4" />
+          ) : (
+            <ChevronDown className="h-4 w-4" />
+          )}
           <span>Minimizar</span>
         </button>
       </div>
 
-      {/* Scrollable Center Stage (adaptive for phone, tablet portrait/landscape, and laptop) */}
+      {/* Scrollable Center Stage (adaptive for phone, desktop-site phone, tablet, and laptop) */}
       <div className="flex-1 overflow-y-auto overscroll-contain">
         <div
-          className={`mx-auto flex w-full min-h-full items-center justify-center px-4 sm:px-6 ${
-            useSideBySide
-              ? isCompactHeight
-                ? 'max-w-4xl flex-row gap-8 py-4 lg:gap-12'
-                : 'max-w-5xl flex-row gap-10 py-8 lg:gap-14'
-              : isTablet
-                ? 'max-w-xl flex-col gap-7 py-8'
-                : 'max-w-lg flex-col gap-5 py-5'
+          className={`flex min-h-full w-full items-center justify-center ${
+            useSideBySide ? 'px-6 py-4' : isMobileDesktopMode ? 'px-3 py-3' : 'px-4 sm:px-6'
           }`}
         >
-          {/* Visualizer + Style Switcher */}
           <div
-            className={`shrink-0 space-y-3 ${
+            style={portraitZoomStyle}
+            className={`mx-auto flex w-full items-center justify-center ${
               useSideBySide
                 ? isCompactHeight
-                  ? 'w-[min(34vh,275px)] md:w-[min(38vh,300px)]'
-                  : 'w-[min(36vw,340px)] lg:w-[360px]'
-                : isTablet
-                  ? 'w-[min(48vw,360px)]'
-                  : 'w-[min(74vw,320px)]'
+                  ? 'max-w-4xl flex-row gap-8 py-4 lg:gap-12'
+                  : 'max-w-5xl flex-row gap-10 py-8 lg:gap-14'
+                : isMobileDesktopMode
+                  ? 'max-w-[410px] flex-col gap-5 py-3'
+                  : isTablet
+                    ? 'max-w-xl flex-col gap-7 py-8'
+                    : 'max-w-md flex-col gap-5 py-5'
             }`}
           >
+            {/* Visualizer + Style Switcher */}
+            <div
+              className={`shrink-0 space-y-3 ${
+                useSideBySide
+                  ? isCompactHeight
+                    ? 'w-[min(34vh,275px)] md:w-[min(38vh,300px)]'
+                    : 'w-[min(36vw,340px)] lg:w-[360px]'
+                  : isMobileDesktopMode
+                    ? 'w-[285px]'
+                    : isTablet
+                      ? 'w-[min(54vw,400px)]'
+                      : 'w-[min(74vw,310px)]'
+              }`}
+            >
             <div
               onTouchStart={handleCoverTouchStart}
               onTouchMove={handleCoverTouchMove}
@@ -375,13 +397,21 @@ export function NowPlayingModal({
                 );
               })}
             </div>
-            <p className="text-center text-[11px] text-[#6B7280] landscape:lg:hidden">
+            <p
+              className={`text-center text-[11px] text-[#6B7280] ${
+                useSideBySide ? 'hidden' : ''
+              }`}
+            >
               Deslize o círculo para trocar de música
             </p>
           </div>
 
           {/* Info + Transport + EQ + Preferences */}
-          <div className="flex w-full max-w-lg flex-col gap-5 landscape:lg:max-w-md">
+          <div
+            className={`flex w-full flex-col gap-4 sm:gap-5 ${
+              useSideBySide ? 'max-w-md' : 'max-w-lg'
+            }`}
+          >
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="font-display text-2xl font-bold leading-tight text-[#FFFFFF] sm:text-3xl">
@@ -457,12 +487,18 @@ export function NowPlayingModal({
                 type="button"
                 onClick={() => onPlayStateChange(!isPlaying)}
                 aria-label={isPlaying ? 'Pausar' : 'Tocar'}
-                className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-white shadow-xl transition-transform active:scale-95 hover:scale-105 hover:bg-[#1D4ED8] landscape:lg:h-14 landscape:lg:w-14"
+                className={`flex shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-white shadow-xl transition-transform active:scale-95 hover:scale-105 hover:bg-[#1D4ED8] ${
+                  useSideBySide ? 'h-14 w-14' : 'h-16 w-16'
+                }`}
               >
                 {isPlaying ? (
-                  <Pause className="h-7 w-7 fill-current landscape:lg:h-6 landscape:lg:w-6" />
+                  <Pause className={`fill-current ${useSideBySide ? 'h-6 w-6' : 'h-7 w-7'}`} />
                 ) : (
-                  <Play className="h-7 w-7 fill-current translate-x-[1px] landscape:lg:h-6 landscape:lg:w-6" />
+                  <Play
+                    className={`fill-current translate-x-[1px] ${
+                      useSideBySide ? 'h-6 w-6' : 'h-7 w-7'
+                    }`}
+                  />
                 )}
               </button>
               <button
@@ -679,7 +715,7 @@ export function NowPlayingModal({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-white/[0.06] pt-3">
                 {!isYouTube && (
                   <button
                     type="button"
@@ -694,24 +730,30 @@ export function NowPlayingModal({
                   </button>
                 )}
 
-                <div className="ml-auto flex items-center gap-2">
-                  <span className="text-xs text-[#9CA3AF]">Cor:</span>
-                  {ACCENT_THEMES.map((t) => {
-                    const active = accentTheme === t.id;
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        title={t.label}
-                        aria-label={`Usar cor ${t.label}`}
-                        onClick={() => handleSelectAccent(t.id)}
-                        className={`h-6 w-6 rounded-full border-2 transition-transform ${
-                          active ? 'scale-110 border-white' : 'border-white/20 hover:scale-105'
-                        }`}
-                        style={{ backgroundColor: t.primary }}
-                      />
-                    );
-                  })}
+                <div
+                  className={`flex items-center gap-2 ${
+                    isYouTube ? 'w-full justify-between' : 'ml-auto'
+                  }`}
+                >
+                  <span className="text-xs text-[#9CA3AF]">Cor do tema</span>
+                  <div className="flex items-center gap-2">
+                    {ACCENT_THEMES.map((t) => {
+                      const active = accentTheme === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          title={t.label}
+                          aria-label={`Usar cor ${t.label}`}
+                          onClick={() => handleSelectAccent(t.id)}
+                          className={`h-6 w-6 rounded-full border-2 transition-transform ${
+                            active ? 'scale-110 border-white' : 'border-white/20 hover:scale-105'
+                          }`}
+                          style={{ backgroundColor: t.primary }}
+                        />
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             </div>
@@ -737,9 +779,9 @@ export function NowPlayingModal({
                     href={track.externalUrl || `https://www.youtube.com/watch?v=${track.id}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-white/[0.12] px-4 py-3 text-xs font-medium text-white hover:bg-white/[0.08]"
+                    className="flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] px-3.5 py-3 text-xs font-medium text-white hover:bg-white/[0.08] whitespace-nowrap"
                   >
-                    <ExternalLink className="h-4 w-4" />
+                    <ExternalLink className="h-4 w-4 shrink-0" />
                     Abrir no YouTube
                   </a>
                 </>
@@ -760,12 +802,16 @@ export function NowPlayingModal({
               )}
             </div>
           </div>
+          </div>
         </div>
       </div>
 
       {/* Expandable Upcoming Queue Drawer */}
       {showUpcoming && upcomingTracks.length > 0 && (
-        <div className="shrink-0 border-t border-white/[0.1] bg-[#0B0D12] px-4 py-3 sm:px-6">
+        <div
+          style={portraitZoomStyle}
+          className="shrink-0 border-t border-white/[0.1] bg-[#0B0D12] px-4 py-3 sm:px-6"
+        >
           <div className="mx-auto max-w-4xl space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-semibold text-[#FFFFFF]">
@@ -860,7 +906,10 @@ export function NowPlayingModal({
       )}
 
       {/* Persistent Bottom Next Track Bar */}
-      <div className="shrink-0 border-t border-white/[0.08] bg-[#11141C] px-4 pt-3 pb-[max(0.9rem,env(safe-area-inset-bottom))] sm:px-6">
+      <div
+        style={portraitZoomStyle}
+        className="shrink-0 border-t border-white/[0.08] bg-[#11141C] px-4 pt-3 pb-[max(0.9rem,env(safe-area-inset-bottom))] sm:px-6"
+      >
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-3">
           {nextTrack ? (
             <button
